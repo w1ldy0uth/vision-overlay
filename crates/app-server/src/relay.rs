@@ -493,6 +493,7 @@ pub async fn run(
     let mut source_hash = Sha256::new();
     let mut event_hash = Sha256::new();
     let mut verified = checkpoint.source_offset == 0;
+    let mut reported_resync = false;
     let mut pending: VecDeque<Pending> = VecDeque::new();
     let mut pending_bytes = 0usize;
     let mut initialized = false;
@@ -638,14 +639,38 @@ pub async fn run(
                                 == front.events.last().unwrap()["source_sequence"],
                             "Backend acknowledged a different sequence"
                         );
+                        let results = body["results"].as_array().context("Missing ACK results")?;
                         ensure!(
-                            !body["results"]
-                                .as_array()
-                                .context("Missing ACK results")?
-                                .iter()
-                                .any(|r| r["resync_required"] == true),
-                            "Backend rejected a patch: fresh capture and snapshot required"
+                            results.len() == front.events.len()
+                                && results.iter().zip(&front.events).all(|(result, event)| {
+                                    result["source_sequence"] == event["source_sequence"]
+                                        && matches!(
+                                            (
+                                                result["outcome"].as_str(),
+                                                result["resync_required"].as_bool()
+                                            ),
+                                            (Some("accepted"), Some(false))
+                                                | (Some("rejected"), Some(true))
+                                        )
+                                }),
+                            "Invalid delivery ACK results"
                         );
+                        // Rejection is a committed result. The store blocks patches without
+                        // a valid baseline, so keep delivering until a later snapshot can recover.
+                        for (result, event) in results.iter().zip(&front.events) {
+                            if result["resync_required"] == true {
+                                if !reported_resync {
+                                    crate::app_log!(
+                                        "Patch rejected for {} at sequence {}; continuing delivery for the next snapshot",
+                                        dir.file_name().unwrap_or_default().to_string_lossy(),
+                                        event["source_sequence"]
+                                    );
+                                    reported_resync = true;
+                                }
+                            } else if event["kind"] == "state.snapshot" {
+                                reported_resync = false;
+                            }
+                        }
                         true
                     }
                     Ok(response) if response.status().is_client_error() => {

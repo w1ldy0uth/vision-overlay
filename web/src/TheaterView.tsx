@@ -73,7 +73,9 @@ export function TheaterView({ profileRegion, progress, catalog }: {
       </div>
       <section>
         <h2>{tr("Противники по актам")}</h2>
-        <p className="muted">{tr("В актах с выбором события показаны возможные группы противников.")}</p>
+        <p className="muted">{current.stages.length
+          ? tr("В актах с выбором события показаны возможные группы противников.")
+          : tr("Список противников по актам пока недоступен.")}</p>
         <div className="abyss-chambers">
           {current.stages.map(stage => <article className="abyss-chamber" key={stage.title}>
             <h2>{stage.title}</h2>

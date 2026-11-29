@@ -109,6 +109,10 @@ async fn main() -> Result<()> {
     println!(
         "Capture journals: only runs with delivery.json are watched. Global UID prefixes determine regions; live-regions.json overrides them. Unknown formats wait for an explicit mapping."
     );
+    let schedules = Arc::new(app_server::endgame::Schedules::open(
+        local.join("endgame-last-good.json"),
+    )?);
+    let endgame = tokio::spawn(schedules.clone().refresh(rx.clone()));
     let app = router(ApiState {
         reader: reader.clone(),
         port,
@@ -117,7 +121,8 @@ async fn main() -> Result<()> {
         token: Some(token.clone().into()),
         automation_dir: Some(local.join("auto-capture")),
         catalogs: catalogs.clone(),
-    });
+    })
+    .layer(axum::Extension(schedules));
     let mut health_shutdown = rx.clone();
     let health_writer = writer.clone();
     let health = tokio::spawn(async move {
@@ -171,6 +176,7 @@ async fn main() -> Result<()> {
     app_server::diagnostics::shutdown_cleanup().await;
     reader.close().await;
     let _ = health.await;
+    let _ = endgame.await;
     if let Some(maintenance) = maintenance {
         let _ = maintenance.await;
     }

@@ -588,6 +588,9 @@ impl Catalogs {
         let s = self.state.read().unwrap();
         (s.current.id.clone(), s.current.payload.clone())
     }
+    pub(crate) fn validate_planner_reference(&self, goal: &Value) -> bool {
+        crate::planner::valid_reference(goal, &self.state.read().unwrap().current.bundle.payload)
+    }
     pub fn export(&self) -> Arc<Vec<u8>> {
         self.state.read().unwrap().current.bytes.clone()
     }

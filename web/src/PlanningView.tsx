@@ -3,9 +3,10 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {get, type Row} from './api';
 import { ItemIcon } from './InventoryViews';
 import { LevelTarget } from './LevelTarget';
-import { equippedWeapon, maximumWeaponLevel } from './goal-targets.mjs';
+import { equippedWeapon, exactWeaponGoalKeys, goalChoices, goalRow, maximumWeaponLevel } from './goal-targets.mjs';
 import { GoalPicker, type GoalChoice } from './GoalPicker';
 import {groupPlannerResources} from './planner-resources.mjs';
+import { PlannerResourceTable } from './PlannerResourceTable';
 import {allocateGoals} from './allocation.mjs';
 import {progressionReference} from './progression.mjs';
 import {plannerGoalsUrl, plannerPresetName, plannerPresetStorageKey, plannerPresetsUrl, type PlannerPreset} from './planner-presets';
@@ -78,18 +79,26 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
   const [focusedGoal,setFocusedGoal]=useState<string|null>(null);
   const goalCards=React.useRef(new Map<string,HTMLElement>());
   const draftForm=React.useRef<HTMLFormElement>(null);
-  const matches=(goal:any, choice:GoalChoice)=>goal.values.collection===choice.collection&&goal.values.entity_key===choice.entity_key;
+  const reservedWeapons=useMemo(()=>exactWeaponGoalKeys(goals),[goals]);
+  const rowFor=(values:any)=>values?goalRow(values,catalog,data,reservedWeapons):undefined;
+  const matches=(goal:any, choice:GoalChoice)=>goal.values.collection===choice.collection&&
+    (goal.values.entity_key===choice.entity_key||rowFor(goal.values)?.entity_key===choice.entity_key);
   const visibleMaterial=(m:{missing:number|null;crafted?:number})=>!hideCollected||m.missing!==0||Boolean(m.crafted);
   useEffect(()=>{const c=new AbortController();get(plannerGoalsUrl(profile,preset),c.signal).then(v=>{setGoals(v.goals);setLoaded(true);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return ()=>c.abort();},[profile,preset,tick,reload]);
-  const choices=useMemo<GoalChoice[]>(()=>(['characters','weapons'] as const).flatMap(collection=>(data.collections[collection]??[]).filter((r:any)=>!r.values.trial_avatar_info&&r.values.avatar_id!==10000134).map((r:any)=>({collection,...r}))),[data]);
+  const choices=useMemo<GoalChoice[]>(()=>goalChoices(data,catalog),[data,catalog]);
   const name=(v:any)=>v.avatar_id?(catalog.avatarNames[v.avatar_id]??tr("Персонаж {0}", v.avatar_id)):(catalog.names[v.item_id]??tr("Оружие {0}", v.item_id));
   const allocation=useMemo(()=>allocateGoals(goals,catalog,data),[goals,catalog,data]);
   const plans=allocation.plans;
+  const targetKeys = useMemo(() => new Set(goals.flatMap(({values}) => [
+    `${values.collection}:${values.entity_key}`,
+    `${values.collection}:${goalRow(values,catalog,data,reservedWeapons)?.entity_key}`,
+  ])),[data,catalog,goals,reservedWeapons]);
   const linkedWeaponKeys = useMemo(() => new Set(goals
     .filter(goal => goal.values.collection === "characters" && goal.values.equipped_weapon)
-    .map(goal => equippedWeapon(data,goal.values.entity_key)?.entity_key)),[data,goals]);
+    .map(goal => equippedWeapon(data,goalRow(goal.values,catalog,data)?.entity_key)?.entity_key)),[data,catalog,goals]);
+  const materialName = (id:number) => catalog.names[id] ?? tr("Предмет {0}", id);
   function item(id:number) {
-    const label = catalog.names[id] ?? tr("Предмет {0}", id);
+    const label = materialName(id);
     return <button className="planner-item-link" type="button" onClick={()=>openMaterial(id)}>
       <ItemIcon icon={catalog.items?.[id]?.icon} rarity={catalog.rarities[id]??catalog.items?.[id]?.rarity} />
       <span>{label}</span>
@@ -113,7 +122,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
     const choice=choices.find(row=>row.collection===requestedGoal.collection&&row.entity_key===requestedGoal.entity_key);
     const existing=goals.find(goal=>matches(goal,requestedGoal));
     const linked=requestedGoal.collection==='weapons' && plans.find(({linkedFrom})=>
-      linkedFrom&&equippedWeapon(data,linkedFrom.values.entity_key)?.entity_key===requestedGoal.entity_key);
+      linkedFrom&&equippedWeapon(data,rowFor(linkedFrom.values)?.entity_key)?.entity_key===requestedGoal.entity_key);
     if(existing||linked){
       setDraft(null);
       setFocusedGoal((existing??(linked&&linked.goal)).goal_id);
@@ -130,9 +139,9 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
   },[focusedGoal]);
   const draftKey=draft?.values.entity_key;
   useEffect(()=>{if(draftKey)draftForm.current?.querySelector('summary')?.focus();},[draftKey]);
-  const draftRow=draft?.choice??choices.find(c=>c.collection===draft?.values.collection&&c.entity_key===draft?.values.entity_key);
+  const draftRow=rowFor(draft?.values)??draft?.choice;
   const characterDraft=draft?.values.collection==='characters';
-  const weapon=characterDraft?equippedWeapon(data,draft.values.entity_key):undefined;
+  const weapon=characterDraft?equippedWeapon(data,draftRow?.entity_key):undefined;
   const change=(patch:Record<string,unknown>)=>setDraft((d:any)=>({...d,values:{...d.values,...patch}}));
   function toggleWeapon(enabled:boolean) {
     if(enabled) {
@@ -146,7 +155,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
   return <section>
     {error&&<p role="alert">{error}</p>}
     <button className="planner-picker-button" type="button" disabled={!loaded||busy} onClick={()=>setPickerOpen(true)}>{draft?tr("Изменить цель"):tr("Добавить цель")}</button>
-    {pickerOpen&&<GoalPicker choices={choices.filter(choice=>!goals.some(goal=>matches(goal,choice)) &&
+    {pickerOpen&&<GoalPicker choices={choices.filter(choice=>!targetKeys.has(`${choice.collection}:${choice.entity_key}`) &&
         (choice.collection!=="weapons" || !linkedWeaponKeys.has(choice.entity_key)))}
       catalog={catalog} characters={data.collections.characters??[]} name={name}
       onClose={()=>setPickerOpen(false)} onSelect={choice=>{setPickerOpen(false);select(choice);}} />}
@@ -167,7 +176,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
           </label>)}
           <small>{tr("Требования талантов могут повысить расчётный уровень и возвышение.")}</small>
         </section>}
-        <section>
+        {(!characterDraft||!draftRow?.unowned)&&<section>
           <h4>{tr("Оружие")}</h4>
           {characterDraft&&<label className="planner-hide-collected">
             <input type="checkbox" checked={!!draft.values.equipped_weapon} onChange={e=>toggleWeapon(e.target.checked)} />{tr(" Экипированное оружие")}</label>}
@@ -176,13 +185,13 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
             <LevelTarget value={draft.values.equipped_weapon} onChange={target=>change({equipped_weapon:target})} />
           </>}
           {!characterDraft&&<LevelTarget value={draft.values} max={maximumWeaponLevel(draftRow,catalog)} onChange={change} />}
-        </section>
+        </section>}
         <label>{tr("Приоритет (меньше — выше) ")}<input aria-label={tr("Приоритет цели")} type="number" min="0" max="999" value={draft.values.priority} onChange={e=>change({priority:Number(e.target.value)})} /></label>
       </div>
 
       <button disabled={busy}>{tr("Сохранить цель")}</button> <button type="button" onClick={()=>setDraft(null)}>{tr("Отмена")}</button>
     </form>}
-    {!goals.length&&<p>{tr("Пока нет целей. Выберите персонажа или конкретный экземпляр оружия.")}</p>}
+    {!goals.length&&<p>{tr("Пока нет целей. Выберите персонажа или оружие.")}</p>}
     {goals.length>0&&<>
       <h3>{tr("Распределение ресурсов")}</h3>
       <label className="planner-hide-collected"><input type="checkbox" checked={hideCollected} onChange={e=>setHideCollected(e.target.checked)} />{tr(" Скрыть собранное")}</label>
@@ -192,13 +201,14 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
       <p>{tr("Книги и руда подбираются из запасов. Крафт учитывает сырьё и ранг приключений. Его стоимость добавляется к общей потребности в море.")}</p>
       {groupPlannerResources(allocation.materials.filter(visibleMaterial),catalog).map(group=><details className="planner-resource-group" key={group.key} open>
         <summary>{tr(group.title)}</summary>
-      <div className="table-wrap"><table><thead><tr><th>{tr("Ресурс")}</th><th>{tr("Нужно всего")}</th><th>{tr("Из них на крафт")}</th><th>{tr("Есть")}</th><th>{tr("Из запаса")}</th><th>{tr("Получим крафтом")}</th><th>{tr("Не хватает")}</th></tr></thead><tbody>{group.rows.map(m=><tr key={m.id}><td>{item(m.id)}</td><td>{n(m.count)}</td><td>{m.craftInput?n(m.craftInput):"—"}</td><td>{m.owned===null?tr("неизвестно"):n(m.owned)}</td><td>{m.allocated===null?tr("неизвестно"):n(m.allocated)}</td><td>{n(m.crafted??0)}</td><td>{m.missing===null?tr("неизвестно"):n(m.missing)}</td></tr>)}</tbody></table></div>
+        <PlannerResourceTable rows={group.rows} summary name={materialName} item={item} />
       </details>)}
       {allocation.craftInputs.length>0&&<details className="craft-inputs"><summary>{tr("Сырьё выделено на крафт")}</summary><ul>{allocation.craftInputs.map(m=><li key={m.id}>{item(m.id)} × {n(m.count)}{tr(" · в запасе ")}{m.owned===null?tr("неизвестно"):n(m.owned)}</li>)}</ul><p>{tr("Это сырьё уже исключено из запаса для остальных целей.")}</p></details>}
       <div className="wish-pity-grid planner-goals">{plans.map(({goal:g,plan:p,materials,mora,ready,crafts,craftMora,linkedFrom},index)=>{
-        const row = g.goal_id.endsWith(':weapon')
-          ? equippedWeapon(data,linkedFrom?.values.entity_key)
-          : choices.find(choice=>matches(g,choice));
+        const linkedOnly = g.goal_id.endsWith(':weapon');
+        const row = linkedOnly
+          ? equippedWeapon(data,rowFor(linkedFrom?.values)?.entity_key)
+          : rowFor(g.values);
         const v = p.values ?? row?.values;
         const isCharacter = !!v?.avatar_id;
         const title = v ? name(v) : linkedFrom ? tr("Экипированное оружие") : tr("Цель");
@@ -206,19 +216,19 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
         const level = v?.level ?? v?.props?.['4001']?.ival;
         const ascension = v?.ascension ?? v?.props?.['1002']?.ival;
         const sameDepot = isCharacter && Number(v.skill_depot_id) === g.values.skill_depot_id;
-        const talentIds = [...new Set([
+        const talentIds = isCharacter ? [...new Set([
           ...(sameDepot ? progressionReference(v,catalog)?.talents.map((talent:any)=>talent.skillId) ?? [] : []),
           ...Object.keys(g.values.talents ?? {}),
-        ])];
+        ])] : [];
         return <article className="wish-pity-card" key={g.goal_id} tabIndex={-1}
           ref={node=>{if(node)goalCards.current.set(g.goal_id,node);else goalCards.current.delete(g.goal_id);}}>
         <small>{tr("Очередь ")}{index+1}{tr(" · Приоритет ")}{linkedFrom?Math.min(g.values.priority,linkedFrom.values.priority):g.values.priority}</small>
         <h3>{row ? <button type="button" className="planner-item-link"
-          onClick={()=>openEntity(row)}>
+          onClick={()=>openEntity({...row,source_collection:linkedOnly?'weapons':g.values.collection})}>
           <ItemIcon icon={icon} rarity={isCharacter ? 0 : catalog.rarities[v?.item_id]} fallback={title.slice(0,1)} />
           <span>{title}</span>
         </button> : title}</h3>
-        {linkedFrom&&<p>{tr("Оружие цели «")}{name(choices.find(c=>matches(linkedFrom,c))?.values??{})}»</p>}
+        {linkedFrom&&<p>{tr("Оружие цели «")}{name(rowFor(linkedFrom.values)?.values??{})}»</p>}
         {v && <dl className="planner-progress">
           <dt>{tr("Сейчас")}</dt><dd>{tr("Ур. ")}{level ?? '—'}{tr(" · Возвышение ")}{ascension ?? '—'}</dd>
           {!p.complete && p.status!=='unknown' && <><dt>{tr("Цель")}</dt><dd>{tr("Ур. ")}{p.targetLevel}{tr(" · Возвышение ")}{p.targetAsc}</dd></>}
@@ -234,13 +244,14 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
             </React.Fragment>;
           })}</dl>
         </div>}
-        {(p.complete || p.status==='unknown') && <p>{p.complete?tr("Цель достигнута"):p.reason}</p>}
+        {row?.unowned&&<p>{tr("Расчёт с первого уровня. Цель ещё не получена.")}</p>}
+        {((p.complete && !row?.unowned) || p.status==='unknown') && <p>{p.complete?tr("Цель достигнута"):p.reason}</p>}
         {p.status==='saved'&&<p>{tr("Расчёт по сохранённым данным.")}</p>}
         {p.requiredAdventureRank>0&&(p.currentRank===null||p.currentRank<p.requiredAdventureRank)&&<p>{tr("Для выполнения нужен ранг приключений ")}{p.requiredAdventureRank}.</p>}
         {p.status!=='unknown'&&!p.complete&&<>
-          <p className={`upgrade-status ${ready?'ready':'shortage'}`}>{ready?(crafts.length?tr("Можно выполнить после крафта"):tr("Все материалы выделены")):materials.some(m=>m.missing===null)||mora!.missing===null?tr("Запасы не подтверждены"):tr("Не все материалы выделены")}</p>
+          <p className={`upgrade-status ${ready?'ready':'shortage'}`}>{ready?(crafts.length&&!row?.unowned?tr("Можно выполнить после крафта"):tr("Все материалы выделены")):materials.some(m=>m.missing===null)||mora!.missing===null?tr("Запасы не подтверждены"):tr("Не все материалы выделены")}</p>
           <p>{p.experience>0&&<>{tr("Осталось опыта: ")}{n(p.experience)}. </>}{item(202)} {n(mora!.count)}{tr("; выделено ")}{mora!.allocated===null?tr("неизвестно"):n(mora!.allocated)}{tr("; не хватает ")}{mora!.missing===null?tr("неизвестно"):n(mora!.missing)}.</p>
-          <div className="table-wrap"><table><thead><tr><th>{tr("Ресурс")}</th><th>{tr("Нужно")}</th><th>{tr("Из запаса")}</th><th>{tr("Крафт")}</th><th>{tr("Не хватает")}</th></tr></thead><tbody>{materials.filter(visibleMaterial).map(m=><tr key={m.id}><td>{item(m.id)}{m.uncertain&&tr(" · запас опыта не подтверждён")}</td><td>{n(m.count)}</td><td>{m.allocated===null?tr("неизвестно"):n(m.allocated)}</td><td>{n(m.crafted??0)}</td><td>{m.missing===null?tr("неизвестно"):n(m.missing)}</td></tr>)}</tbody></table></div>
+          <PlannerResourceTable rows={materials.filter(visibleMaterial)} name={materialName} item={item} />
           {crafts.length>0&&<details className="craft-steps"><summary>{tr("Крафт: ")}{n(craftMora)}{tr(" моры")}</summary><ol>{crafts.map((step,i)=><li key={`${step.recipeId}:${i}`}>{item(step.inputId)} × {n(step.inputCount)} → {item(step.itemId)} × {n(step.count)}<br/><small>{n(step.mora)}{tr(" моры")}</small></li>)}</ol><p>{tr("Стоимость крафта включена в общую мору цели. Предметы появятся в инвентаре после крафта в игре.")}</p></details>}
         </>}
         {g.goal_id.endsWith(':weapon')

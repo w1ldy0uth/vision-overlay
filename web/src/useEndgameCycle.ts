@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { localizeGameData, uiLocale } from "./i18n.mjs";
 import { serverOffsets as regionOffsets } from "./server-clock.mjs";
+import { selectEndgameCycle } from "./endgame-cycle.mjs";
 
 export type CycleSchedule = {
   schema_version: 1;
@@ -21,7 +22,7 @@ const dateTime = new Intl.DateTimeFormat(uiLocale, { dateStyle: "medium", timeSt
 export function useEndgameCycle<C extends CycleSchedule, P extends CycleProgress>(
   mode: "abyss" | "theater" | "onslaught", profileRegion: string | undefined, progress: P | undefined,
 ) {
-  const [cycle, setCycle] = useState<C | null>(null);
+  const [schedule, setSchedule] = useState<{ mode: string; revision: number; cycles: C[] }>();
   const [loading, setLoading] = useState(true);
   const [manualRegion, setManualRegion] = useState<Region>("os_euro");
   const [now, setNow] = useState(Date.now);
@@ -30,33 +31,54 @@ export function useEndgameCycle<C extends CycleSchedule, P extends CycleProgress
 
   useEffect(() => {
     const request = new AbortController();
-    void fetch(`/endgame/${mode}.json`, { signal: request.signal })
-      .then(async response => {
+    let running = false;
+    async function refresh() {
+      if (running) return;
+      running = true;
+      try {
+        const response = await fetch("/endgame/schedules.json", { signal: request.signal, cache: "no-store" });
         if (!response.ok) return;
-        const payload: C = await response.json();
-        if (!request.signal.aborted && payload.schema_version === 1) setCycle(localizeGameData(payload));
-      })
-      .catch(() => {})
-      .finally(() => { if (!request.signal.aborted) setLoading(false); });
-    return () => request.abort();
+        const payload = await response.json();
+        const revision = payload.revision;
+        if (!request.signal.aborted && payload.schema_version === 1 &&
+            Number.isSafeInteger(revision) && Array.isArray(payload[mode])) {
+          setSchedule(previous => previous?.mode === mode && previous.revision >= revision ? previous : {
+            mode, revision, cycles: localizeGameData(payload[mode] as C[]),
+          });
+          setNow(Date.now());
+        }
+      } catch {
+        // Keep displaying the latest validated schedules already received.
+      } finally {
+        running = false;
+        if (!request.signal.aborted) setLoading(false);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      request.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
   }, [mode]);
 
-  const toTimestamp = (value: string) => Date.parse(value.replace(" ", "T") + regionOffsets[region]);
-  const starts = cycle ? toTimestamp(cycle.starts_server_time) : NaN;
-  const ends = cycle ? toTimestamp(cycle.ends_server_time_inclusive) + 1000 : NaN;
+  const { current, starts, ends, nextBoundary } = selectEndgameCycle(
+    schedule?.mode === mode ? schedule.cycles : [], regionOffsets[region], now,
+  );
   useEffect(() => {
-    let timer: number | undefined;
-    const schedule = () => {
-      const time = Date.now();
-      setNow(time);
-      const nextBoundary = time < starts ? starts : ends;
-      if (time < nextBoundary) timer = window.setTimeout(schedule, Math.min(nextBoundary - time, 86_400_000));
+    if (nextBoundary === null) return;
+    let timer: number;
+    const advance = () => {
+      const remaining = nextBoundary - Date.now();
+      if (remaining <= 0) setNow(Date.now());
+      else timer = window.setTimeout(advance, Math.min(remaining, 86_400_000));
     };
-    schedule();
+    advance();
     return () => window.clearTimeout(timer);
-  }, [starts, ends]);
+  }, [nextBoundary]);
 
-  const current = cycle && now >= starts && now < ends ? cycle : null;
   const result = current && hasProfileRegion && progress?.schedule_id === current.schedule_id
     && progress.starts_unix_s * 1000 === starts && (progress.ends_unix_s + 1) * 1000 === ends
     ? progress : undefined;

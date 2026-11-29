@@ -52,7 +52,8 @@ export function GoalPicker({ choices, catalog, characters, name, onSelect, onClo
     name(row.values).toLocaleLowerCase(uiLocale).includes(needle) &&
     (!type || (isCharacter ? characterElement(row.values, catalog) : itemSubtype(row, items)) === type) &&
     (!rarity || rarityOf(row, catalog) === Number(rarity))
-  ).sort((a, b) => (sort === "level" ? level(b) - level(a) : 0) || name(a.values).localeCompare(name(b.values), uiLocale));
+  ).sort((a, b) => Number(!!a.unowned) - Number(!!b.unowned) ||
+    (sort === "level" ? level(b) - level(a) : 0) || name(a.values).localeCompare(name(b.values), uiLocale));
 
   return <dialog ref={dialog} className="goal-picker" aria-labelledby="goal-picker-title"
     onCancel={e => { e.preventDefault(); onClose(); }}>

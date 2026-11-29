@@ -3,6 +3,7 @@ mod automation;
 mod backups;
 pub mod catalog;
 pub mod diagnostics;
+pub mod endgame;
 mod icons;
 pub mod maintenance;
 mod maintenance_api;
@@ -100,6 +101,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/",get(web::index))
         .route("/icons/{name}",get(icons::icon))
         .route("/catalog.json",get(catalog::http::blob))
+        .route("/endgame/schedules.json",get(endgame::blob))
         .route("/api/v1/catalog",get(catalog::http::status))
         .route("/api/v1/catalog/export",get(catalog::http::export))
         .route("/api/v1/catalog/prepare",post(catalog::http::prepare).layer(DefaultBodyLimit::max(4096)))

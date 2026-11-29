@@ -67,12 +67,12 @@ export function InventoryGrid({
           row.source_collection ?? "",
         );
         const owner = equipment ? owners.get(row.entity_key) : null;
-        const count = equipment
+        const count = row.unowned ? tr("Не получено") : equipment
           ? tr("Ур. {0}", v.level ?? "—")
           : tr("{0} шт.", Number(v.count ?? 0).toLocaleString(uiLocale));
         return (
           <button
-            className="inventory-card"
+            className={`inventory-card${row.unowned ? " inventory-card-unowned" : ""}`}
             key={`${row.source_collection}:${row.entity_key}`}
             onClick={() => onSelect(row)}
             aria-label={`${name(v)}, ${count}${owner ? tr(", экипировано: {0}", name(owner.values)) : ""}`}
@@ -81,13 +81,13 @@ export function InventoryGrid({
             {owner && <span className="equipment-owner-badge" title={tr("Экипировано: {0}", name(owner.values))}><ItemIcon icon={avatarIcons[owner.values.avatar_id]} fallback={name(owner.values).slice(0,1)} /></span>}
             <span className="inventory-card-count">
               {count}
-              {row.source_collection === "weapons"
+              {row.source_collection === "weapons" && !row.unowned
                 ? ` · R${v.refinement ?? "—"}`
                 : ""}
             </span>
             <span className="inventory-card-name">{name(v)}</span>
             <span className="inventory-card-stars">{"★".repeat(rarity)}</span>
-            {row.confirmation !== "observed" && (
+            {!row.unowned && row.confirmation !== "observed" && (
               <small className="inventory-card-old">{tr("Из прошлых данных")}</small>
             )}
           </button>

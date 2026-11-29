@@ -154,7 +154,12 @@ impl Store {
                 "Invalid goal collection"
             );
             let key = v["entity_key"].as_str().context("Missing entity")?;
-            crate::legacy::decimal(key)?;
+            let reference_id = key.strip_prefix(if collection == "characters" {
+                "catalog-avatar:"
+            } else {
+                "catalog-weapon:"
+            });
+            crate::legacy::decimal(reference_id.unwrap_or(key))?;
             ensure!(
                 v["level"].as_u64().is_some_and(|n| (1..=100).contains(&n))
                     && v["ascension"].as_u64().is_some_and(|n| n <= 6)
@@ -185,16 +190,27 @@ impl Store {
                 duplicate == 0,
                 "An entity already has a goal; edit it instead"
             );
-            let entity:String=sqlx::query_scalar("SELECT value_json FROM current_entities WHERE profile_id=? AND collection=? AND entity_key=?").bind(profile).bind(collection).bind(key).fetch_optional(&mut *tx).await?.context("Target entity not found")?;
-            let entity: Value = serde_json::from_str(&entity)?;
+            let entity = if reference_id.is_none() {
+                let entity:String=sqlx::query_scalar("SELECT value_json FROM current_entities WHERE profile_id=? AND collection=? AND entity_key=?").bind(profile).bind(collection).bind(key).fetch_optional(&mut *tx).await?.context("Target entity not found")?;
+                Some(serde_json::from_str::<Value>(&entity)?)
+            } else {
+                None
+            };
             let talents = v["talents"].as_object().context("Missing talents")?;
             ensure!(talents.len() <= 6, "Too many talents");
+            ensure!(
+                talents
+                    .iter()
+                    .all(|(id, n)| crate::legacy::decimal(id).is_ok()
+                        && n.as_u64().is_some_and(|n| (1..=10).contains(&n))),
+                "Invalid base talent target"
+            );
             if collection == "weapons" {
                 ensure!(
                     talents.is_empty() && v["skill_depot_id"].is_null(),
                     "Weapon has talents"
                 );
-            } else {
+            } else if let Some(entity) = entity {
                 let depot = v["skill_depot_id"]
                     .as_u64()
                     .context("Missing skill depot")?;
@@ -209,9 +225,13 @@ impl Store {
                     saved["skill_levels"].clone()
                 };
                 ensure!(
-                    talents.iter().all(|(id, n)| skills.get(id).is_some()
-                        && n.as_u64().is_some_and(|n| (1..=10).contains(&n))),
+                    talents.keys().all(|id| skills.get(id).is_some()),
                     "Invalid base talent target"
+                );
+            } else {
+                ensure!(
+                    v["skill_depot_id"].as_u64().is_some_and(|id| id > 0),
+                    "Missing skill depot"
                 );
             }
             if current.is_none() {
@@ -371,6 +391,20 @@ mod tests {
             .await
             .is_err()
         );
+        let future = s
+            .save_planner_preset(&id, json!({"name":"Future"}))
+            .await
+            .unwrap();
+        let future_id = future["id"].as_str().unwrap();
+        let future_goals = [
+            json!({"collection":"characters","entity_key":"catalog-avatar:10000137","level":70,"ascension":5,"skill_depot_id":13701,"talents":{"30601":6},"priority":0}),
+            json!({"collection":"weapons","entity_key":"catalog-weapon:11501","level":90,"ascension":6,"skill_depot_id":null,"talents":{},"priority":1}),
+        ];
+        for values in future_goals {
+            let request = json!({"preset_id":future_id,"values":values});
+            s.save_planner_goal(&id, request.clone()).await.unwrap();
+            assert!(s.save_planner_goal(&id, request).await.is_err());
+        }
         let path = temp.path().join("planner.visionbackup");
         s.backup(
             &path,
@@ -396,6 +430,10 @@ mod tests {
         assert_eq!(
             s.planner_goals(&id, alternate_id).await.unwrap(),
             restored.planner_goals(&id, alternate_id).await.unwrap()
+        );
+        assert_eq!(
+            s.planner_goals(&id, future_id).await.unwrap(),
+            restored.planner_goals(&id, future_id).await.unwrap()
         );
         s.save_planner_goal(&id, json!({"goal_id":alternate_goal["goal_id"],"revision":alternate_goal["revision"],"preset_id":alternate_id,"delete":true})).await.unwrap();
         assert_eq!(

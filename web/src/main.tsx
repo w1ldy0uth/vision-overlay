@@ -3,7 +3,7 @@ import {DiagnosticExport} from "./DiagnosticExport";
 import {artifactStats} from "./equipment-details.mjs";
 import { WeaponDetails, ArtifactSetDetails } from "./EquipmentDetails";
 import { CharacterDetails } from "./CharacterDetails";
-import { CharacterGrid, elements } from "./CharacterGrid";
+import { CharacterElementFilters, CharacterGrid } from "./CharacterGrid";
 import {characterGallery,characterPriority,savedFavorites,matchesCharacterElements} from "./characters.mjs";
 import { equipmentOwners } from "./equipment-owners.mjs";
 import {gameSession,selectedProfile} from "./profile-selection.mjs";
@@ -15,8 +15,11 @@ import { OnslaughtView } from "./OnslaughtView";
 import { ResinStat } from "./ResinStat";
 import { observedStock } from "./upgrades.mjs";
 import { Planner } from "./PlanningView";
+import { catalogGoalValues } from "./goal-targets.mjs";
 import { DungeonsView } from "./DungeonsView";
 import { GuidesView } from "./GuidesView";
+import { CharacterGuideDisclosure } from "./CharacterGuideContent";
+import { guideHref, guideLoader } from "./character-guides";
 import { WorldMapView } from "./WorldMapView";
 import type { GoalChoice } from "./GoalPicker";
 import { Wishes } from "./Wishes";
@@ -61,6 +64,7 @@ type Catalog = {
   equipmentDetails?: any;
   characterDetails?: any;
   originalWishNames?: Pick<Catalog, "avatarNames" | "names">;
+  guideSetNames?: Record<string, string>;
   progression?: any;
   leveling?: any;
   skillMetadata?: Record<string, any>;
@@ -372,6 +376,8 @@ function App() {
           setCatalog(language === "en" ? {
             ...value,
             originalWishNames: { names: value.names, avatarNames: value.avatarNames },
+            guideSetNames: Object.fromEntries(Object.entries(value.equipmentDetails?.sets ?? {})
+              .flatMap(([id, set]: [string, any]) => typeof set.name === "string" ? [[id, set.name]] : [])),
             names: localizeGameData(value.names),
             avatarNames: localizeGameData(value.avatarNames),
             skillNames: localizeGameData(value.skillNames),
@@ -823,10 +829,7 @@ function App() {
                         )}
                         <span className="muted">{tab === "characters" ? tr("Получено: {0}", gallery.filter((r:any)=>!r.unowned).length) : tr("Найдено: {0}", rows.length)}</span>
                       </div>
-                      {tab === "characters" && <div className="character-element-filters" role="group" aria-label={tr("Фильтр по стихиям")}>
-                        <button aria-pressed={!selectedElements.length} onClick={()=>setSelectedElements([])}>{tr("Все стихии")}</button>
-                        {Object.entries(elements).map(([key,[label]])=><button key={key} aria-pressed={selectedElements.includes(key)} onClick={()=>setSelectedElements(all=>all.includes(key)?all.filter(e=>e!==key):[...all,key])}>{label}</button>)}
-                      </div>}
+                      {tab === "characters" && <CharacterElementFilters selected={selectedElements} onChange={setSelectedElements} />}
                       <div className="domain-line">
                         <span
                           className={
@@ -1213,11 +1216,14 @@ function Details({
             .find((r) => r.entity_key === row.entity_key)) ?? row,
     v = live.values,
     isCharacter = !!v.avatar_id;
-  const referenceOnly=!!(row as Row & {unowned?:boolean}).unowned;
+  const referenceOnly=!!live.unowned;
   const owner = !isCharacter && ["weapons","artifacts"].includes(live.source_collection ?? row.source_collection ?? "") ? equipmentOwners(data.collections.characters).get(live.entity_key) : null;
   const weapon = (live.source_collection ?? row.source_collection) === "weapons" ||
     (data.collections.weapons ?? []).some(item => item.entity_key === row.entity_key);
-  const canPlan = isCharacter ? !referenceOnly && !v.trial_avatar_info && v.avatar_id !== 10000134 : weapon;
+  const collection = isCharacter ? "characters" : "weapons";
+  const canPlan = referenceOnly ? !!catalogGoalValues(collection,live.entity_key,catalog) :
+    isCharacter ? !v.trial_avatar_info && ![10000134,10000135].includes(v.avatar_id) : weapon;
+  const guideUrl = isCharacter && guideLoader(v.avatar_id) ? guideHref(v.avatar_id) : null;
   const artifactInfo=artifactStats(v,catalog);
   return (
     <div className="drawer-backdrop" onClick={close}>
@@ -1252,7 +1258,7 @@ function Details({
             large
           />
         </div>
-        <p className="muted">{isCharacter ? referenceOnly ? tr("Не получен") : tr("Дружба {0}", v.friendship?.level ?? "—") : `ID ${v.item_id}`}</p>
+        <p className="muted">{referenceOnly ? tr(isCharacter ? "Не получен" : "Не получено") : isCharacter ? tr("Дружба {0}", v.friendship?.level ?? "—") : `ID ${v.item_id}`}</p>
         {owner && <div className="detail-equipment-owner"><ItemIcon icon={catalog.avatarIcons?.[owner.values.avatar_id]} fallback={name(owner.values).slice(0,1)} /><div><small>{tr("Экипировано")}</small><strong>{name(owner.values)}</strong></div></div>}
         {isCharacter &&
           catalog.avatarMetadata?.[String(v.avatar_id)]?.weaponType ===
@@ -1265,7 +1271,11 @@ function Details({
             : v.kind === "weapon" ? tr("Уровень {0} · Возвышение {1}", v.level ?? "—", v.ascension ?? "—")
             : tr("Количество {0}{1}{2}", fmt(v.count), v.level !== undefined ? tr(" · Уровень ") + v.level : "", v.refinement !== undefined ? " · R" + v.refinement : "")}
         </div>}
-        {canPlan && <button className="detail-plan-button" type="button" onClick={()=>addGoal({...live,collection:isCharacter?"characters":"weapons"})}>{tr("В планировщик")}</button>}
+        {(canPlan || guideUrl) && <div className="detail-actions">
+          {canPlan && <button type="button" onClick={()=>addGoal({...live,collection})}>{tr("В планировщик")}</button>}
+          {guideUrl && <a className="detail-guide-link" href={guideUrl}>{tr("Гайд")}</a>}
+        </div>}
+        {isCharacter && <CharacterGuideDisclosure avatarId={v.avatar_id} catalog={catalog} />}
         {isTraveler(v) && (
           <p className="muted">{tr("Активная стихия: ")}{elementName(v.skill_depot_id, catalog)}
           </p>
@@ -1276,7 +1286,7 @@ function Details({
           {!referenceOnly&&<TravelerSets values={v} catalog={catalog} data={data}/>}
         </> : v.kind === "weapon" ? <>
           <WeaponDetails values={v} catalog={catalog}/>
-          {v.level<90&&<NextUpgrades values={v} catalog={catalog} data={data} only="progress"/>}
+          {!referenceOnly&&v.level<90&&<NextUpgrades values={v} catalog={catalog} data={data} only="progress"/>}
         </> : <NextUpgrades values={v} catalog={catalog} data={data}/>}
         {v.kind === "artifact" && (
           <>

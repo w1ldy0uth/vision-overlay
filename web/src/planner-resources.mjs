@@ -10,6 +10,19 @@ const groups = [
   ["other", "Другие материалы"],
 ];
 
+/** @template T @param {T[]} rows @param {(row: T) => string | number | null} value */
+export function sortPlannerResources(rows, value, descending, locale) {
+  const collator = new Intl.Collator(locale);
+  return [...rows].sort((a, b) => {
+    const left = value(a), right = value(b);
+    if (left === null) return right === null ? 0 : 1;
+    if (right === null) return -1;
+    const order = typeof left === 'number' && typeof right === 'number'
+      ? left - right : collator.compare(String(left), String(right));
+    return descending ? -order : order;
+  });
+}
+
 /** @template {{id: number}} T @param {T[]} rows @param {any} catalog */
 export function groupPlannerResources(rows, catalog) {
   /** @type {Map<string, T[]>} */

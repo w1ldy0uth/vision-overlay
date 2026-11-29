@@ -10,6 +10,7 @@ export function TooltipButton({
   onClick,
   actionHref,
   actionLabel,
+  ariaLabel,
 }: any) {
   const trigger = useRef<HTMLButtonElement>(null),
     hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,8 +75,10 @@ export function TooltipButton({
   return (
     <>
       <button
+        type="button"
         ref={trigger}
         className={className}
+        aria-label={ariaLabel}
         aria-describedby={tooltip ? id : undefined}
         onMouseEnter={show}
         onMouseLeave={hide}

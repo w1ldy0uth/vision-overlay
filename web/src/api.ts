@@ -1,4 +1,5 @@
 export type Row = {
+  unowned?: boolean;
   source_collection?: string;
   entity_key: string;
   values: Record<string, any>;

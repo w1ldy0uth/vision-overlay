@@ -11,6 +11,20 @@ export const elements: Record<string, [string, string]> = {
   Electric: [tr("Электро"), "ϟ"],
   Grass: [tr("Дендро"), "❀"],
 };
+export function CharacterElementFilters({ selected, onChange }: {
+  selected: string[];
+  onChange: (elements: string[]) => void;
+}) {
+  return <div className="character-element-filters" role="group" aria-label={tr("Фильтр по стихиям")}>
+    <button type="button" aria-pressed={!selected.length} onClick={() => onChange([])}>{tr("Все стихии")}</button>
+    {Object.entries(elements).map(([key, [label]]) => <button type="button" key={key}
+      aria-pressed={selected.includes(key)}
+      onClick={() => onChange(selected.includes(key) ? selected.filter(element => element !== key) : [...selected, key])}>
+      {label}
+    </button>)}
+  </div>;
+}
+
 export function CharacterGrid({
   rows,
   catalog,

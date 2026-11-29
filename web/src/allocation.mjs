@@ -25,8 +25,8 @@ export function allocateGoals(goals, catalog, data) {
     available.set(id,left-reserved);return reserved;
   };
   const ordered=resolveGoalTargets(goals,catalog,data).sort((a,b)=>a.target.priority-b.target.priority||a.goal.goal_id.localeCompare(b.goal.goal_id));
-  const plans=ordered.map(({goal,target,linkedFrom})=>{
-    const plan=planGoal(target,catalog,data);
+  const plans=ordered.map(({goal,target,row,linkedFrom})=>{
+    const plan=planGoal(target,catalog,data,row);
     if(linkedFrom&&!target.entity_key)plan.reason=tr("Экипированное оружие ещё не определено.");
     if(plan.status==='unknown')return {goal,plan,...(linkedFrom?{linkedFrom}:{}),materials:[],crafts:[],craftMora:0,mora:null,ready:false,experienceMissing:null};
     const needs=new Map();let mora=plan.fixedMora,experienceMissing=0,unknownExperience=false;

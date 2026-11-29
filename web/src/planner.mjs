@@ -1,18 +1,18 @@
 import { tr } from "./i18n.mjs";
 import {progressionReference} from './progression.mjs';
 import {expMaterials,observedStock} from './upgrades.mjs';
+import {goalRow} from './goal-targets.mjs';
 const prop=(v,k,id)=>Number(v[k]??v.props?.[id]?.ival??v.props?.[id]?.val);
 const valid=n=>Number.isSafeInteger(n)&&n>=0;
 
 /** Remaining costs are recomputed from game facts; user targets are never mutated. */
-export function planGoal(goal,catalog,data) {
+export function planGoal(goal,catalog,data,row=goalRow(goal.values??goal,catalog,data)) {
   const g=goal.values??goal;
-  const row=data.collections?.[g.collection]?.find(r=>r.entity_key===g.entity_key);
   const unknown=reason=>({status:'unknown',reason,materials:[],mora:0,experience:0,requiredAdventureRank:0,currentRank:null,complete:false,values:row?.values,targetLevel:null,targetAsc:null});
   if(!row)return unknown(tr("Данные выбранного предмета или персонажа отсутствуют."));
   const character=g.collection==='characters';let v={...row.values};let cached=false;
   if(character&&Number(v.skill_depot_id)!==g.skill_depot_id) {
-    const saved=data.collections?.traveler_depots?.find(r=>Number(r.entity_key)===g.skill_depot_id&&r.values.guid===g.entity_key);
+    const saved=data.collections?.traveler_depots?.find(r=>Number(r.entity_key)===g.skill_depot_id&&r.values.guid===row.entity_key);
     if(!saved)return unknown(tr("Набор талантов этой стихии ещё не получен."));
     v={...v,...saved.values};cached=saved.confirmation!=='observed';
   }
@@ -75,7 +75,7 @@ export function planGoal(goal,catalog,data) {
   const requiredAdventureRank=Math.max(0,...Array.from({length:Math.max(0,targetAsc-asc)},(_,i)=>path[String(asc+i+1)].requiredAdventureRank));
   const currentRank=Number(data.collections?.adventure?.[0]?.values.rank);
   const fresh=row.confirmation==='observed'&&!cached&&[g.collection,'material_stacks','wallet'].every(c=>data.domains?.find(d=>d.collection===c)?.freshness==='synchronized');
-  return {status:complete?'complete':fresh?'active':'saved',complete,materials:costs,mora,experience,targetLevel,targetAsc,
+  return {status:row.unowned?'planned':complete?'complete':fresh?'active':'saved',complete,materials:costs,mora,experience,targetLevel,targetAsc,
     fixedMaterials,fixedMora,experienceSegments,moraOwned:observedStock(data,202,true),values:v,requiredAdventureRank,currentRank:valid(currentRank)?currentRank:null,reason:null};
 }
 

@@ -622,10 +622,74 @@ async fn journal_http_sqlite_ack_loss_restart_and_source_tampering() {
         .replace("\"count\":10", "\"count\":12");
     fs::write(dir.join("capture.jsonl"), text).unwrap();
     assert!(
-        relay::run(temp.path(), &dir, &config, "secret", port, rx)
+        relay::run(temp.path(), &dir, &config, "secret", port, rx.clone())
             .await
             .is_err()
     );
+
+    // An older journal can arrive after a more recent capture for the same
+    // profile. Its snapshot must not replace the newer baseline. A later
+    // snapshot in that journal can still restore delivery.
+    let recovery = temp.path().join("realtime-recovery");
+    fs::create_dir(&recovery).unwrap();
+    let recovery_id = uuid::Uuid::new_v4().to_string();
+    fs::write(
+        recovery.join("delivery.json"),
+        serde_json::to_vec(
+            &json!({"schema_version":1,"capture_id":recovery_id,"log_file":"capture.jsonl"}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let source = rows();
+    let mut recovery_rows = source[..4].to_vec();
+    let old_time = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000 - 60_000;
+    for row in &mut recovery_rows {
+        row["observed_unix_ms"] = json!(old_time.to_string());
+    }
+    let mut snapshot = source[2].clone();
+    snapshot["data"]["materials"][0]["count"] = json!(15);
+    let mut patch = source[3].clone();
+    patch["data"]["change"]["previous_count"] = json!(15);
+    patch["data"]["change"]["count"] = json!(16);
+    for mut row in [snapshot, patch, source[8].clone()] {
+        row["sequence"] = json!(recovery_rows.len() + 1);
+        recovery_rows.push(row);
+    }
+    let mut journal = Vec::new();
+    for row in &recovery_rows {
+        serde_json::to_writer(&mut journal, row).unwrap();
+        journal.push(b'\n');
+    }
+    fs::write(recovery.join("capture.jsonl"), journal).unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        relay::run(temp.path(), &recovery, &config, "secret", port, rx.clone()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut normalizer = Normalizer::new(&recovery_id).unwrap();
+    let mut rejected = Vec::new();
+    for row in &recovery_rows[..4] {
+        rejected = normalizer.feed(row, &regions()).unwrap();
+    }
+    let ack = writer
+        .lock()
+        .await
+        .ingest(&recovery_id, rejected)
+        .await
+        .unwrap();
+    assert_eq!(ack["results"][0]["outcome"], "rejected");
+    assert_eq!(ack["results"][0]["duplicate"], true);
+    let recovered = writer.lock().await.state(profile).await.unwrap();
+    assert_eq!(recovered["material_totals"][0]["count"], "16");
+    fs::remove_file(recovery.join("delivery/ack.json")).unwrap();
+    relay::run(temp.path(), &recovery, &config, "secret", port, rx)
+        .await
+        .unwrap();
+    assert_eq!(writer.lock().await.state(profile).await.unwrap(), recovered);
+
     let failure = format!("http://127.0.0.1:{port}/internal/v1/captures/{id}/delivery-failed");
     assert_eq!(client.post(&failure).send().await.unwrap().status(), 401);
     stop.send(true).unwrap();
