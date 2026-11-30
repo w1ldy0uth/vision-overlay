@@ -11,6 +11,7 @@ relicense third-party code, game data, names, artwork or other resources.
 | Banner metadata | Made Baruna / paimon-moe `4b873a6decad0384665084c69e9927a9fa266555` | MIT; `web/src/data/PAIMON_LICENSE.txt`; extracted as data, without executing upstream JavaScript |
 | Nunito | The Nunito Project Authors | SIL Open Font License 1.1; `web/public/fonts/Nunito-OFL.txt` |
 | React, React DOM, scheduler | npm packages pinned in `web/package-lock.json` | MIT notices copied into the portable distribution |
+| webview2-rs and WebView2 SDK static loader | `webview2-com` 0.39.1 and Microsoft.Web.WebView2 1.0.3800.47 | Upstream MIT and SDK notices are included from `packaging/license-overrides/`. The WebView2 Runtime is installed separately. |
 | Python 3.14.10 embeddable | python.org official Windows x64 package | Python's full runtime license is included in `components/python/LICENSE.txt`; URL/SHA256 pinned in the build script |
 | Rust dependencies | `Cargo.lock` | Package SPDX declarations and supplied notices are collected into `licenses/rust-dependencies.json` and `licenses/rust/` |
 

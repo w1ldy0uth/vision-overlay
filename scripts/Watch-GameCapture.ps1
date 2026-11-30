@@ -20,7 +20,7 @@ foreach ($required in (Join-Path $binaryRoot 'capture-probe.exe'),(Join-Path $da
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
 . (Join-Path $PSScriptRoot 'AutoCapture.State.ps1')
 $sha=[Security.Cryptography.SHA256]::Create()
-try { $suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($projectRoot.ToLowerInvariant())))).Replace('-','').Substring(0,16) } finally { $sha.Dispose() }
+try { $suffix=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($captureOwnerKey.ToLowerInvariant())))).Replace('-','').Substring(0,16) } finally { $sha.Dispose() }
 $created=$false
 $guard=[Threading.Mutex]::new($false,"Local\VisionOverlayAutoCapture-$suffix",[ref]$created)
 if (!$created) { $guard.Dispose(); throw 'Capture helper already running for this checkout.' }

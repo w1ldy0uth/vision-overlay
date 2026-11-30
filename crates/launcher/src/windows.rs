@@ -1,4 +1,5 @@
 use super::Layout;
+use crate::window::{AppWindow, GameWindow};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,23 +10,36 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
     thread,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::*,
-    System::{LibraryLoader::GetModuleHandleW, Threading::*},
-    UI::{Controls::Dialogs::*, Shell::*, WindowsAndMessaging::*},
+    System::{Diagnostics::ToolHelp::*, LibraryLoader::GetModuleHandleW, Threading::*},
+    UI::{
+        Controls::Dialogs::*,
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+        Input::KeyboardAndMouse::{
+            MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey,
+        },
+        Shell::*,
+        WindowsAndMessaging::*,
+    },
 };
 const OPEN: u32 = 1;
 const SETUP: u32 = 2;
 const DATA: u32 = 3;
 const DISABLE: u32 = 4;
 const EXIT: u32 = 5;
+const BROWSER: u32 = 6;
+const OVERLAY: u32 = 7;
+const GAME_BORDERLESS: u32 = 8;
+const UPDATE: u32 = 9;
 const CALLBACK: u32 = WM_APP + 1;
 static ACTION: AtomicU32 = AtomicU32::new(0);
-fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+static UPDATE_AVAILABLE: AtomicBool = AtomicBool::new(false);
+pub(crate) fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     s.as_ref().encode_wide().chain(Some(0)).collect()
 }
@@ -59,7 +73,7 @@ fn info(message: &str) {
         );
     }
 }
-fn open(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+pub(crate) fn open(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
     let result = unsafe {
         ShellExecuteW(
             null_mut(),
@@ -93,6 +107,104 @@ fn choose(title: &str, filter: &str) -> Result<Option<PathBuf>> {
     let end = buffer.iter().position(|n| *n == 0).unwrap();
     Ok(Some(std::ffi::OsString::from_wide(&buffer[..end]).into()))
 }
+
+fn game_is_running() -> Result<bool> {
+    any_process_running(&["GenshinImpact.exe"])
+}
+
+fn any_process_running(names: &[&str]) -> Result<bool> {
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    ensure!(
+        snapshot != INVALID_HANDLE_VALUE,
+        "Не удалось проверить, запущена ли игра"
+    );
+    let snapshot = Handle(snapshot);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    ensure!(
+        unsafe { Process32FirstW(snapshot.0, &mut entry) } != 0,
+        "Не удалось прочитать список процессов"
+    );
+    loop {
+        let length = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
+        if names
+            .iter()
+            .any(|candidate| name.eq_ignore_ascii_case(candidate))
+        {
+            return Ok(true);
+        }
+        if unsafe { Process32NextW(snapshot.0, &mut entry) } == 0 {
+            ensure!(
+                unsafe { GetLastError() } == ERROR_NO_MORE_FILES,
+                "Не удалось проверить, запущена ли игра"
+            );
+            return Ok(false);
+        }
+    }
+}
+
+fn launch_borderless(layout: &Layout) -> Result<()> {
+    if game_is_running()? {
+        info(
+            "Чтобы запустить Genshin Impact без рамки, полностью закройте игру и повторите запуск из трея.",
+        );
+        return Ok(());
+    }
+    let saved_game = fs::read(layout.data.join("body-codec.json"))
+        .ok()
+        .and_then(|config| serde_json::from_slice::<serde_json::Value>(&config).ok())
+        .and_then(|config| config["client_directory"].as_str().map(PathBuf::from))
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join("GenshinImpact.exe"))
+        .filter(|game| game.is_file());
+    let game = match saved_game {
+        Some(game) => game,
+        None => match choose(
+            "Выберите GenshinImpact.exe",
+            "Genshin Impact\0GenshinImpact.exe\0\0",
+        )? {
+            Some(game) => game,
+            None => return Ok(()),
+        },
+    };
+    ensure!(
+        game.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("GenshinImpact.exe")),
+        "Выберите GenshinImpact.exe"
+    );
+    let folder = game.parent().context("Не удалось определить папку игры")?;
+    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    ensure!(
+        width > 0 && height > 0,
+        "Не удалось определить размер основного монитора"
+    );
+    let arguments = format!(
+        "-popupwindow -screen-fullscreen 0 -screen-width {width} -screen-height {height} -single-instance"
+    );
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(&game).as_ptr(),
+            wide(arguments).as_ptr(),
+            wide(folder).as_ptr(),
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(
+        result as isize > 32,
+        "Не удалось запустить Genshin Impact. Проверьте, что клиент обновлён в HoYoPlay, и подтвердите запрос Windows, если он появится."
+    );
+    Ok(())
+}
 fn fingerprint(path: &Path, expected: &str) -> Result<()> {
     let mut file = fs::File::open(path).context("Game client file missing")?;
     let mut hash = Sha256::new();
@@ -112,14 +224,31 @@ fn fingerprint(path: &Path, expected: &str) -> Result<()> {
 }
 fn configure(layout: &Layout, disable: bool) -> Result<()> {
     let script = layout.components.join("scripts/Configure-AutoCapture.ps1");
-    let args = format!(
-        "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File \"{}\"{}",
+    let pending = layout.data.join("portable-migration.json");
+    let migration: Option<PortableMigration> = if !disable && pending.is_file() {
+        Some(serde_json::from_slice(&fs::read(&pending)?)?)
+    } else {
+        None
+    };
+    let mut args = format!(
+        "-NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File \"{}\" -ExpectedDataRoot \"{}\"{}",
         script.display(),
+        layout.data.display(),
         if disable { " -Disable" } else { "" }
     );
+    if let Some(previous) = &migration {
+        ensure!(
+            !previous.root.to_string_lossy().contains('"'),
+            "Invalid portable migration directory"
+        );
+        args.push_str(&format!(" -FromPortable \"{}\"", previous.root.display()));
+        if previous.disabled {
+            args.push_str(" -KeepDisabled");
+        }
+    }
     let mut task: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     let verb = wide("runas");
-    let program = wide("powershell.exe");
+    let program = wide(system_powershell()?);
     let args = wide(args);
     let cwd = wide(&layout.root);
     task.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -144,7 +273,144 @@ fn configure(layout: &Layout, disable: bool) -> Result<()> {
         code == 0,
         "Capture configuration failed; see data/auto-capture logs"
     );
+    if migration.is_some() {
+        fs::remove_file(pending)?;
+    }
     Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PortableMigration {
+    root: PathBuf,
+    disabled: bool,
+}
+
+fn instance_id(root: &Path) -> String {
+    format!(
+        "Local\\VisionOverlayPortable-{:x}",
+        Sha256::digest(root.to_string_lossy().to_lowercase().as_bytes())
+    )
+}
+
+fn copy_portable_data(source: &Path, destination: &Path, top_level: bool) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    const REPARSE_POINT: u32 = 0x400;
+    ensure!(
+        fs::symlink_metadata(source)?.file_attributes() & REPARSE_POINT == 0,
+        "Cannot migrate a redirected data directory"
+    );
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if top_level
+            && matches!(
+                name.to_str(),
+                Some(
+                    "auto-capture"
+                        | "updates"
+                        | "launcher-stop"
+                        | "first-run.json"
+                        | "portable-migration.json"
+                        | "vision-overlay.sqlite3-shm"
+                )
+            )
+        {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if metadata.file_attributes() & REPARSE_POINT != 0 {
+            continue;
+        }
+        let target = destination.join(name);
+        if metadata.is_dir() {
+            fs::create_dir(&target)?;
+            copy_portable_data(&entry.path(), &target, false)?;
+        } else if metadata.is_file() {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn migrate_portable(layout: &Layout) -> Result<()> {
+    if !ask(
+        "Перенести данные из переносимой версии Vision Overlay? Сначала закройте игру и старый экземпляр приложения через меню трея.",
+    ) {
+        return Ok(());
+    }
+    let Some(marker) = choose(
+        "Выберите portable.json в старой папке Vision Overlay",
+        "Vision Overlay\0portable.json\0\0",
+    )?
+    else {
+        return Ok(());
+    };
+    ensure!(
+        marker
+            .file_name()
+            .is_some_and(|name| name == "portable.json"),
+        "Select the previous portable.json"
+    );
+    let previous = Layout::open(marker.parent().context("Invalid portable directory")?)?;
+    ensure!(
+        !previous.installed && previous.data.join("vision-overlay.sqlite3").is_file(),
+        "The selected portable installation has no profile database"
+    );
+    ensure!(
+        !any_process_running(&["GenshinImpact.exe", "capture-probe.exe"])?,
+        "Закройте Genshin Impact и дождитесь окончания захвата до переноса данных."
+    );
+    let old_mutex = unsafe { CreateMutexW(null(), 0, wide(instance_id(&previous.root)).as_ptr()) };
+    let running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let _old_instance = Handle(old_mutex);
+    ensure!(
+        !old_mutex.is_null() && !running,
+        "Закройте старую копию Vision Overlay через меню трея."
+    );
+    let address = SocketAddr::from(([127, 0, 0, 1], previous.port()?));
+    let _old_port = TcpListener::bind(address)
+        .context("Старый сервер всё ещё работает. Закройте его перед переносом.")?;
+    let parent = layout
+        .data
+        .parent()
+        .context("Local data parent unavailable")?;
+    fs::create_dir_all(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix("VisionOverlay-migration-")
+        .tempdir_in(parent)?;
+    copy_portable_data(&previous.data, stage.path(), true)?;
+    if previous.data.join("auto-capture/configured.json").is_file() {
+        fs::write(
+            stage.path().join("portable-migration.json"),
+            serde_json::to_vec(&PortableMigration {
+                root: previous.root,
+                disabled: previous.data.join("auto-capture/disabled").is_file(),
+            })?,
+        )?;
+    }
+    fs::rename(stage.path(), &layout.data)
+        .context("Cannot publish portable migration without replacing existing data")?;
+    Ok(())
+}
+
+fn start_update(layout: &Layout) -> Result<()> {
+    ensure!(
+        layout.installed && !layout.development,
+        "Обновление из приложения доступно для установленной релизной версии."
+    );
+    Command::new(system_powershell()?)
+        .args(["-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-File"])
+        .arg(layout.components.join("scripts/Update-Installed.ps1"))
+        .current_dir(&layout.root)
+        .creation_flags(0x08000000)
+        .spawn()
+        .context("Cannot open the application updater")?;
+    Ok(())
+}
+
+fn system_powershell() -> Result<PathBuf> {
+    let windows = std::env::var_os("WINDIR").context("Windows directory not available")?;
+    Ok(PathBuf::from(windows).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
 }
 fn setup(layout: &Layout) -> Result<()> {
     info(
@@ -187,7 +453,7 @@ fn setup(layout: &Layout) -> Result<()> {
     );
     Ok(())
 }
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {
@@ -220,6 +486,10 @@ impl Drop for Server {
     }
 }
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if message == WM_HOTKEY && w == OVERLAY as usize {
+        ACTION.store(OVERLAY, Ordering::Relaxed);
+        return 0;
+    }
     if message == CALLBACK {
         if l as u32 == WM_LBUTTONDBLCLK {
             ACTION.store(OPEN, Ordering::Relaxed);
@@ -229,11 +499,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 let menu = CreatePopupMenu();
                 for (id, label) in [
                     (OPEN, "Открыть Vision Overlay"),
+                    (BROWSER, "Открыть в браузере"),
+                    (GAME_BORDERLESS, "Запустить Genshin Impact без рамки"),
                     (SETUP, "Настроить / включить автозахват"),
                     (DISABLE, "Отключить автоматический захват"),
                     (DATA, "Открыть папку данных"),
+                    (UPDATE, "Проверить обновления"),
                     (EXIT, "Закрыть интерфейс и сервер"),
                 ] {
+                    if id == UPDATE && !UPDATE_AVAILABLE.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     AppendMenuW(menu, MF_STRING, id as usize, wide(label).as_ptr());
                 }
                 let mut point: POINT = std::mem::zeroed();
@@ -307,36 +583,86 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
+            UnregisterHotKey(self.hwnd, OVERLAY as i32);
             Shell_NotifyIconW(NIM_DELETE, &self.icon);
             DestroyWindow(self.hwnd);
         }
     }
 }
+
+fn app_window<'a>(
+    window: &'a mut Option<AppWindow>,
+    url: &str,
+    data: &Path,
+) -> Result<&'a mut AppWindow> {
+    if window.is_none() {
+        *window = Some(AppWindow::new(url, &data.join("webview2"))?);
+    }
+    Ok(window.as_mut().expect("WebView created"))
+}
+
+fn show_app(window: &mut Option<AppWindow>, url: &str, data: &Path) -> Result<()> {
+    match app_window(window, url, data) {
+        Ok(window) => window.show_desktop(),
+        Err(error) => {
+            info(&format!(
+                "Не удалось открыть десктопное окно. Веб-интерфейс откроется в браузере.\n\n{error:#}"
+            ));
+            open(url)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn run(layout: Layout) -> Result<()> {
-    let port = layout.port()?;
-    let url = format!("http://127.0.0.1:{port}/");
     let stop = layout.data.join("launcher-stop");
     if std::env::args().any(|a| a == "--stop") {
-        fs::write(stop, "stop")?;
+        if layout.data.is_dir() {
+            fs::write(stop, "stop")?;
+        }
         return Ok(());
     }
-    let id = format!(
-        "Local\\VisionOverlayPortable-{:x}",
-        Sha256::digest(layout.root.to_string_lossy().to_lowercase().as_bytes())
-    );
-    let handle = unsafe { CreateMutexW(null(), 0, wide(id).as_ptr()) };
+    let id = instance_id(&layout.root);
+    let handle = unsafe { CreateMutexW(null(), 0, wide(&id).as_ptr()) };
     let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     ensure!(
         !handle.is_null(),
         "Cannot acquire application instance lock"
     );
     let _instance = Handle(handle);
+    let show = Handle(unsafe { CreateEventW(null(), 0, 0, wide(format!("{id}-show")).as_ptr()) });
+    ensure!(!show.0.is_null(), "Cannot create application window event");
     if exists {
         if std::env::args().any(|a| a == "--no-browser") {
             return Ok(());
         }
-        return open(&url);
+        ensure!(
+            unsafe { SetEvent(show.0) } != 0,
+            "Cannot show the existing application window"
+        );
+        return Ok(());
     }
+    let headless = std::env::args().any(|a| a == "--headless");
+    if layout.installed && !layout.data.exists() && !headless {
+        migrate_portable(&layout)?;
+    }
+    layout.initialize().with_context(|| {
+        format!(
+            "Не удалось подготовить папку данных {}",
+            layout.data.display()
+        )
+    })?;
+    if layout.installed
+        && !headless
+        && layout.data.join("portable-migration.json").is_file()
+        && let Err(error) = configure(&layout, false)
+    {
+        info(&format!(
+            "Данные перенесены. Повторите настройку автозахвата через меню трея.\n\n{error:#}"
+        ));
+    }
+    let port = layout.port()?;
+    let url = format!("http://127.0.0.1:{port}/");
     if stop.exists() {
         fs::remove_file(&stop)?;
     }
@@ -400,10 +726,30 @@ pub fn run(layout: Layout) -> Result<()> {
         );
         thread::sleep(Duration::from_millis(100));
     }
-    let headless = std::env::args().any(|a| a == "--headless");
-    let _tray = if headless { None } else { Some(Tray::new()?) };
+    let tray = if headless {
+        None
+    } else {
+        UPDATE_AVAILABLE.store(layout.installed && !layout.development, Ordering::Relaxed);
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        Some(Tray::new()?)
+    };
+    let mut window = None;
+    if let Some(tray) = tray.as_ref()
+        && unsafe {
+            RegisterHotKey(
+                tray.hwnd,
+                OVERLAY as i32,
+                MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                u32::from(b'O'),
+            )
+        } == 0
+    {
+        info(
+            "Не удалось зарегистрировать Ctrl+Shift+O. Проверьте, свободно ли это сочетание клавиш.",
+        );
+    }
     if !headless && !std::env::args().any(|a| a == "--no-browser") {
-        open(&url)?;
+        show_app(&mut window, &url, &layout.data)?;
     }
     if !headless
         && !layout.data.join("first-run.json").exists()
@@ -426,11 +772,32 @@ pub fn run(layout: Layout) -> Result<()> {
             }
         }
         let action = ACTION.swap(0, Ordering::Relaxed);
+        let open_requested =
+            !headless && unsafe { WaitForSingleObject(show.0, 0) } == WAIT_OBJECT_0;
+        if let Some(window) = window.as_mut() {
+            window.update();
+        }
         let result = match action {
-            OPEN => open(&url),
+            OPEN => show_app(&mut window, &url, &layout.data),
+            BROWSER => open(&url),
+            GAME_BORDERLESS => launch_borderless(&layout),
+            OVERLAY
+                if window
+                    .as_mut()
+                    .is_some_and(|window| window.hide_overlay(true)) =>
+            {
+                Ok(())
+            }
+            OVERLAY => match GameWindow::foreground() {
+                Some(game) => app_window(&mut window, &url, &layout.data)
+                    .and_then(|window| window.show_overlay(game)),
+                None => Ok(()),
+            },
             DATA => open(&layout.data),
             SETUP => setup(&layout),
             DISABLE => configure(&layout, true),
+            UPDATE => start_update(&layout),
+            _ if open_requested => show_app(&mut window, &url, &layout.data),
             _ => Ok(()),
         };
         if let Err(e) = result {
@@ -446,4 +813,46 @@ pub fn run(layout: Layout) -> Result<()> {
         thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_copy_keeps_durable_data_and_skips_old_control_files() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let durable = [
+            "vision-overlay.sqlite3",
+            "vision-overlay.sqlite3-wal",
+            "launcher.json",
+        ];
+        for file in durable
+            .iter()
+            .chain(["vision-overlay.sqlite3-shm", "launcher-stop"].iter())
+        {
+            fs::write(source.path().join(file), file).unwrap();
+        }
+        fs::create_dir(source.path().join("auto-capture")).unwrap();
+        fs::write(source.path().join("auto-capture/command.json"), "{}").unwrap();
+        fs::create_dir(source.path().join("webview2")).unwrap();
+        fs::write(source.path().join("webview2/settings"), "tracked goals").unwrap();
+        copy_portable_data(source.path(), target.path(), true).unwrap();
+        for file in durable {
+            assert_eq!(fs::read_to_string(target.path().join(file)).unwrap(), file);
+            assert!(source.path().join(file).is_file());
+        }
+        assert_eq!(
+            fs::read_to_string(target.path().join("webview2/settings")).unwrap(),
+            "tracked goals"
+        );
+        for path in [
+            "vision-overlay.sqlite3-shm",
+            "launcher-stop",
+            "auto-capture",
+        ] {
+            assert!(!target.path().join(path).exists());
+        }
+    }
 }

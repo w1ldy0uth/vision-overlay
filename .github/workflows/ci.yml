@@ -72,6 +72,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-CaptureBackendPolicy.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-InstalledUpdater.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build portable
         run: powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Build-Portable.ps1 -SkipWebBuild
       - name: Verify portable without a desktop or game
@@ -81,14 +83,31 @@ jobs:
           python scripts/verify_portable.py $archive.FullName --output local-data/ci-portable-check --headless
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath local-data/ci-portable-check/verification.json -Destination dist/portable-verification.json
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $compiler = & ./scripts/Prepare-InnoSetup.ps1
+          $payload = Get-ChildItem -LiteralPath dist -Directory -Filter '*-windows-x64-portable' | Select-Object -First 1
+          & ./scripts/Build-Installer.ps1 -Payload $payload.FullName -Compiler $compiler
+      - name: Verify installation, upgrade and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -LiteralPath dist -Filter '*-windows-x64-setup.exe' | Select-Object -First 1
+          python scripts/verify_installer.py $setup.FullName --output local-data/ci-installer-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath local-data/ci-installer-check/verification.json -Destination dist/installer-verification.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-x64-portable
+          name: windows-x64-release
           if-no-files-found: error
           path: |
-            dist/*.zip
-            dist/*.zip.sha256
+            dist/*-windows-x64-portable.zip
+            dist/*-windows-x64-portable.zip.sha256
+            dist/*-windows-x64-setup.exe
+            dist/*-windows-x64-setup.exe.sha256
+            dist/*-windows-x64-setup.json
             dist/portable-verification.json
+            dist/installer-verification.json
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -102,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-x64-portable
+          name: windows-x64-release
           path: release-assets
       - name: Validate tag and artifact commit
         env:
@@ -111,12 +130,17 @@ jobs:
           python3 scripts/check_release.py "$RELEASE_TAG"
           # Resolve the checked-out commit rather than comparing against an
           # annotated tag object's SHA. Validation is shared with local tests.
-          python3 scripts/validate_release_asset.py release-assets --tag "$RELEASE_TAG" --commit "$(git rev-parse HEAD)"
+          commit="$(git rev-parse HEAD)"
+          python3 scripts/validate_release_asset.py release-assets --tag "$RELEASE_TAG" --commit "$commit"
+          python3 scripts/validate_installer_asset.py release-assets --tag "$RELEASE_TAG" --commit "$commit"
       - name: Publish verified prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --draft --prerelease --title "Vision Overlay $RELEASE_TAG" --notes-file packaging/release-notes.md
+          version="${RELEASE_TAG#v}"
+          portable="release-assets/VisionOverlay-$version-windows-x64-portable.zip"
+          setup="release-assets/VisionOverlay-$version-windows-x64-setup.exe"
+          gh release create "$RELEASE_TAG" "$portable" "$portable.sha256" "$setup" "$setup.sha256" --verify-tag --draft --prerelease --title "Vision Overlay $RELEASE_TAG" --notes-file packaging/release-notes.md
           gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false

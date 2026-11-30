@@ -620,6 +620,7 @@ pub async fn run(
             }
         }
         // Send in source order, never blocking packet acquisition or capture JSONL writes.
+        let mut acknowledged = false;
         for _ in 0..64 {
             let Some(front) = pending.front() else { break };
             let accepted = if front.events.is_empty() {
@@ -727,6 +728,11 @@ pub async fn run(
                 event_sha256: record.event_sha256,
             };
             atomic(&ack_path, &serde_json::to_vec(&state)?)?;
+            acknowledged = true;
+        }
+        // The checkpoint above is authoritative. A restart verifies it against the
+        // source and rebuilds the outbox, so compact once per delivery batch.
+        if acknowledged {
             let mut bytes = Vec::new();
             for p in &pending {
                 serde_json::to_writer(&mut bytes, p)?;

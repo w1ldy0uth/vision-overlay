@@ -8,6 +8,9 @@ Node.js 24.22.1. Для тестов — Python 3.14 и requirements-dev.txt. Ru
 git clone https://github.com/w1ldy0uth/vision-overlay.git
 cd vision-overlay
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ./scripts/Build-Portable.ps1
+$compiler = & ./scripts/Prepare-InnoSetup.ps1
+$payload = Get-ChildItem dist -Directory -Filter '*-windows-x64-portable' | Select-Object -First 1
+& ./scripts/Build-Installer.ps1 -Payload $payload.FullName -Compiler $compiler
 ```
 
 Скрипт проверяет и распаковывает packaging/catalog/bootstrap.visioncatalog.gz,
@@ -21,7 +24,8 @@ ZIP и контрольные суммы. Рабочая установка и �
 Неполный/повреждённый пакет отвергается. Происхождение и хеши источников
 начального справочника записаны в packaging/catalog/source.json.
 
-Результат: dist/VisionOverlay-<версия>-windows-x64-portable.zip.
+Публикуемый файл — `dist/VisionOverlay-<версия>-windows-x64-setup.exe`.
+Portable ZIP используется как промежуточный артефакт для проверки состава.
 Версия определяется workspace.package.version; -Version может только подтвердить
 то же значение. Output не перезаписывается: для повторной сборки используйте
 другой чистый checkout или сохраните предыдущий output отдельно.
@@ -40,6 +44,8 @@ python scripts/check_contract_examples.py
 npm --prefix web test
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-AutoCapturePolicy.ps1
 python scripts/verify_portable.py dist/VisionOverlay-<версия>-windows-x64-portable.zip --output local-data/portable-check-new
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-InstalledUpdater.ps1
+python scripts/verify_installer.py dist/VisionOverlay-<версия>-windows-x64-setup.exe --output local-data/installer-check-new
 ```
 
 Portable-проверка сверяет ZIP/хеши, embedded Python и demo probe, запускает
@@ -60,15 +66,14 @@ EXE и порт 18789. Игнорируемая docs содержит рабоч
 
 ## Релиз
 
-CI проверяет код, собирает portable и проверяет архив. Push тега, совпадающего
-с версией (v0.1.1-beta.1), запускает ту же проверку и отдельный job публикации.
-Он получает проверенный артефакт и создаёт prerelease. Build job имеет contents: read,
+CI проверяет код, portable-архив и установщик. Push тега, совпадающего
+с версией, запускает ту же проверку и отдельный job публикации.
+Он получает обе сборки и публикует их с контрольными суммами в prerelease. Build job имеет contents: read,
 publish job — contents: write только для тегов. Actions закреплены на полные SHA.
 GitHub runner с инструментами сборки не заменяет проверку чистой Windows с игрой;
 для первой беты она явно отложена.
 
 ZIP формируется встроенным Python с прямыми слешами в именах записей независимо от ОС.
-Шаг публикации использует scripts/validate_release_asset.py: он сверяет SHA256
-архива, коммит разрешённого тега, версию и каждый файл из package-manifest.
-Для проверки архивов старого формата поддерживаются обратные слеши; новые
-архивы обязаны иметь только прямые слеши, что проверяется до upload.
+Шаг публикации сверяет SHA256 обеих сборок, версию и коммит разрешённого тега.
+Сборки с флагом `-Development` предназначены для локальной проверки. У них отдельные
+идентификатор установки и каталог данных, а имена файлов заканчиваются на `-dev`.

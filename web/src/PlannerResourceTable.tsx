@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { tr, uiLocale } from "./i18n.mjs";
 import { sortPlannerResources } from "./planner-resources.mjs";
+import { MAX_TRACKED_RESOURCES } from "./resource-hud";
 
 type ResourceRow = {
   id: number;
@@ -27,11 +28,13 @@ function quantity(row: ResourceRow, column: Exclude<Column, "name">) {
   return row[column] ?? (column === "crafted" || column === "craftInput" ? 0 : null);
 }
 
-export function PlannerResourceTable({ rows, summary = false, name, item }: {
+export function PlannerResourceTable({ rows, summary = false, name, item, tracked, toggleTracked }: {
   rows: ResourceRow[];
   summary?: boolean;
   name: (id: number) => string;
   item: (id: number) => ReactNode;
+  tracked: ReadonlySet<number>;
+  toggleTracked: (id: number) => void;
 }) {
   const [sort, setSort] = useState<{ column: Column; descending: boolean } | null>(null);
   const columns = summary ? summaryColumns : goalColumns;
@@ -39,7 +42,7 @@ export function PlannerResourceTable({ rows, summary = false, name, item }: {
     ? name(row.id) : quantity(row, sort.column), sort.descending, uiLocale) : rows;
 
   return <div className="table-wrap"><table>
-    <thead><tr>{columns.map(([column, label]) => {
+    <thead><tr><th scope="col" aria-label={tr("Отслеживание в оверлее")} className="planner-track-cell" />{columns.map(([column, label]) => {
       const active = sort?.column === column;
       return <th key={column} scope="col" aria-sort={active ? (sort.descending ? "descending" : "ascending") : undefined}>
         <button type="button" className="planner-resource-sort" onClick={() => setSort(previous => ({
@@ -49,12 +52,29 @@ export function PlannerResourceTable({ rows, summary = false, name, item }: {
         </button>
       </th>;
     })}</tr></thead>
-    <tbody>{sorted.map(row => <tr key={row.id}>{columns.map(([column]) => {
+    <tbody>{sorted.map(row => {
+      const active = tracked.has(row.id);
+      const limit = !active && tracked.size >= MAX_TRACKED_RESOURCES;
+      const label = tr("Отслеживать в оверлее: {0}", name(row.id));
+      return <tr key={row.id}>
+        <td className="planner-track-cell">
+          <button type="button" className="planner-track" aria-pressed={active}
+            disabled={limit} title={limit ? tr("Можно отслеживать до {0} ресурсов", MAX_TRACKED_RESOURCES) : label}
+            aria-label={label} onClick={() => toggleTracked(row.id)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+              <circle cx="12" cy="12" r="2.5" />
+              {!active && <path d="m4 4 16 16" />}
+            </svg>
+          </button>
+        </td>
+        {columns.map(([column]) => {
       if (column === "name") return <td key={column}>{item(row.id)}
         {!summary && row.uncertain && tr(" · запас опыта не подтверждён")}</td>;
       const value = quantity(row, column);
       return <td key={column}>{value === null ? tr("неизвестно") :
         column === "craftInput" && value === 0 ? "—" : value.toLocaleString(uiLocale)}</td>;
-    })}</tr>)}</tbody>
+        })}</tr>;
+    })}</tbody>
   </table></div>;
 }

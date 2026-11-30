@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 #[cfg(windows)]
+mod hud;
+#[cfg(windows)]
+mod window;
+#[cfg(windows)]
 mod windows;
 
 #[derive(Deserialize)]
@@ -13,26 +17,50 @@ mod windows;
 struct Package {
     schema_version: u32,
     version: String,
-    #[serde(default, rename = "build_commit")]
-    _build_commit: Option<String>,
+    #[serde(default)]
+    build_commit: Option<String>,
 }
 pub struct Layout {
     root: PathBuf,
     data: PathBuf,
     components: PathBuf,
+    installed: bool,
+    development: bool,
 }
 const DISPATCH_SHA256: &str = "e0e1fcbfb6aa5d727367a60574b7688a4da14abe12c5a3bdad3a7fc87c694d18";
 impl Layout {
     fn open(root: &Path) -> Result<Self> {
-        let package: Package = serde_json::from_slice(&fs::read(root.join("portable.json"))?)?;
+        let installed = root.join("installed.json").is_file();
+        let marker = if installed {
+            "installed.json"
+        } else {
+            "portable.json"
+        };
+        let package: Package = serde_json::from_slice(&fs::read(root.join(marker))?)?;
         ensure!(
             package.schema_version == 1 && !package.version.is_empty(),
-            "Unsupported portable package"
+            "Unsupported application package"
         );
+        let development = package.build_commit.as_deref() == Some("development");
+        let data = if installed {
+            let local = PathBuf::from(
+                std::env::var_os("LOCALAPPDATA").context("LocalAppData is unavailable")?,
+            );
+            ensure!(local.is_absolute(), "LocalAppData must be an absolute path");
+            local.join(if development {
+                "VisionOverlayDevelopment"
+            } else {
+                "VisionOverlay"
+            })
+        } else {
+            root.join("data")
+        };
         let layout = Self {
             root: root.to_path_buf(),
-            data: root.join("data"),
+            data,
             components: root.join("components"),
+            installed,
+            development,
         };
         for path in [
             "vision-server.exe",
@@ -47,6 +75,15 @@ impl Layout {
             ensure!(
                 layout.components.join(path).is_file(),
                 "Package component missing: {path}"
+            );
+        }
+        if installed {
+            ensure!(
+                layout
+                    .components
+                    .join("scripts/Update-Installed.ps1")
+                    .is_file(),
+                "Installed updater is missing"
             );
         }
         Ok(layout)
@@ -124,10 +161,13 @@ fn run() -> Result<()> {
     let exe = std::env::current_exe()?;
     let layout = Layout::open(exe.parent().context("Application directory missing")?)?;
     if std::env::args().any(|a| a == "--check") {
-        println!("Portable components OK; port {}", layout.port()?);
+        println!(
+            "Application components OK; port {}; data {}",
+            layout.port()?,
+            layout.data.display()
+        );
         return Ok(());
     }
-    layout.initialize().with_context(|| format!("Не удалось подготовить папку данных {}. Распакуйте переносимую версию в доступную для записи папку пользователя, например Apps/VisionOverlay.", layout.data.display()))?;
     #[cfg(windows)]
     {
         windows::run(layout)

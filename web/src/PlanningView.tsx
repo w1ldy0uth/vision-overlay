@@ -10,6 +10,7 @@ import { PlannerResourceTable } from './PlannerResourceTable';
 import {allocateGoals} from './allocation.mjs';
 import {progressionReference} from './progression.mjs';
 import {plannerGoalsUrl, plannerPresetName, plannerPresetStorageKey, plannerPresetsUrl, type PlannerPreset} from './planner-presets';
+import { MAX_TRACKED_RESOURCES, PLANNER_SELECTION_CHANGED, setTrackedResources, useTrackedResources } from './resource-hud';
 const n=(v:number)=>v.toLocaleString(uiLocale);
 type PlannerProps = {profile:string;tick:number;data:any;catalog:any;requestedGoal?:GoalChoice;onRequestHandled:()=>void;openMaterial:(id:number)=>void;openEntity:(row:Row)=>void};
 
@@ -34,6 +35,7 @@ export function Planner(props: PlannerProps) {
     setEditor(null);
     setSelected(id);
     localStorage.setItem(storageKey, id);
+    window.dispatchEvent(new Event(PLANNER_SELECTION_CHANGED));
   }
 
   async function savePreset() {
@@ -74,6 +76,7 @@ export function Planner(props: PlannerProps) {
 }
 
 function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,preset,openMaterial,openEntity}:PlannerProps & {preset:string}) {
+  const trackedIds = useTrackedResources(profile, preset);
   const [goals,setGoals]=useState<any[]>([]),[draft,setDraft]=useState<any>(null),[error,setError]=useState(''),[reload,setReload]=useState(0),[busy,setBusy]=useState(false);
   const [pickerOpen,setPickerOpen]=useState(false),[hideCollected,setHideCollected]=useState(false),[loaded,setLoaded]=useState(false);
   const [focusedGoal,setFocusedGoal]=useState<string|null>(null);
@@ -83,11 +86,18 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
   const rowFor=(values:any)=>values?goalRow(values,catalog,data,reservedWeapons):undefined;
   const matches=(goal:any, choice:GoalChoice)=>goal.values.collection===choice.collection&&
     (goal.values.entity_key===choice.entity_key||rowFor(goal.values)?.entity_key===choice.entity_key);
-  const visibleMaterial=(m:{missing:number|null;crafted?:number})=>!hideCollected||m.missing!==0||Boolean(m.crafted);
   useEffect(()=>{const c=new AbortController();get(plannerGoalsUrl(profile,preset),c.signal).then(v=>{setGoals(v.goals);setLoaded(true);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return ()=>c.abort();},[profile,preset,tick,reload]);
   const choices=useMemo<GoalChoice[]>(()=>goalChoices(data,catalog),[data,catalog]);
   const name=(v:any)=>v.avatar_id?(catalog.avatarNames[v.avatar_id]??tr("Персонаж {0}", v.avatar_id)):(catalog.names[v.item_id]??tr("Оружие {0}", v.item_id));
   const allocation=useMemo(()=>allocateGoals(goals,catalog,data),[goals,catalog,data]);
+  const tracked = new Set(trackedIds.filter(id => allocation.materials.some(material => material.id === id)));
+  const visibleMaterial=(m:{id:number;missing:number|null;crafted?:number})=>
+    !hideCollected||tracked.has(m.id)||m.missing!==0||Boolean(m.crafted);
+  function toggleTracked(id:number) {
+    if (tracked.has(id)) tracked.delete(id);
+    else if (tracked.size < MAX_TRACKED_RESOURCES) tracked.add(id);
+    setTrackedResources(profile, preset, [...tracked]);
+  }
   const plans=allocation.plans;
   const targetKeys = useMemo(() => new Set(goals.flatMap(({values}) => [
     `${values.collection}:${values.entity_key}`,
@@ -201,7 +211,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
       <p>{tr("Книги и руда подбираются из запасов. Крафт учитывает сырьё и ранг приключений. Его стоимость добавляется к общей потребности в море.")}</p>
       {groupPlannerResources(allocation.materials.filter(visibleMaterial),catalog).map(group=><details className="planner-resource-group" key={group.key} open>
         <summary>{tr(group.title)}</summary>
-        <PlannerResourceTable rows={group.rows} summary name={materialName} item={item} />
+        <PlannerResourceTable rows={group.rows} summary name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
       </details>)}
       {allocation.craftInputs.length>0&&<details className="craft-inputs"><summary>{tr("Сырьё выделено на крафт")}</summary><ul>{allocation.craftInputs.map(m=><li key={m.id}>{item(m.id)} × {n(m.count)}{tr(" · в запасе ")}{m.owned===null?tr("неизвестно"):n(m.owned)}</li>)}</ul><p>{tr("Это сырьё уже исключено из запаса для остальных целей.")}</p></details>}
       <div className="wish-pity-grid planner-goals">{plans.map(({goal:g,plan:p,materials,mora,ready,crafts,craftMora,linkedFrom},index)=>{
@@ -251,7 +261,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
         {p.status!=='unknown'&&!p.complete&&<>
           <p className={`upgrade-status ${ready?'ready':'shortage'}`}>{ready?(crafts.length&&!row?.unowned?tr("Можно выполнить после крафта"):tr("Все материалы выделены")):materials.some(m=>m.missing===null)||mora!.missing===null?tr("Запасы не подтверждены"):tr("Не все материалы выделены")}</p>
           <p>{p.experience>0&&<>{tr("Осталось опыта: ")}{n(p.experience)}. </>}{item(202)} {n(mora!.count)}{tr("; выделено ")}{mora!.allocated===null?tr("неизвестно"):n(mora!.allocated)}{tr("; не хватает ")}{mora!.missing===null?tr("неизвестно"):n(mora!.missing)}.</p>
-          <PlannerResourceTable rows={materials.filter(visibleMaterial)} name={materialName} item={item} />
+          <PlannerResourceTable rows={materials.filter(visibleMaterial)} name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
           {crafts.length>0&&<details className="craft-steps"><summary>{tr("Крафт: ")}{n(craftMora)}{tr(" моры")}</summary><ol>{crafts.map((step,i)=><li key={`${step.recipeId}:${i}`}>{item(step.inputId)} × {n(step.inputCount)} → {item(step.itemId)} × {n(step.count)}<br/><small>{n(step.mora)}{tr(" моры")}</small></li>)}</ol><p>{tr("Стоимость крафта включена в общую мору цели. Предметы появятся в инвентаре после крафта в игре.")}</p></details>}
         </>}
         {g.goal_id.endsWith(':weapon')

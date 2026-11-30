@@ -3,7 +3,8 @@
 param(
     [ValidatePattern('^[0-9A-Za-z][0-9A-Za-z.+-]{0,60}$')][string]$Version,
     [string]$CatalogBundle,
-    [switch]$SkipWebBuild
+    [switch]$SkipWebBuild,
+    [switch]$Development
 )
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -16,10 +17,11 @@ if ($Version -ne $canonical) { throw 'Portable version must equal workspace.pack
 $buildCommit=(& git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Build commit unavailable' }
 $dirty=& git -C $root status --porcelain --untracked-files=all
-if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Release build requires a clean checkout with all source changes committed' }
+if ($LASTEXITCODE -ne 0 -or ($dirty -and !$Development)) { throw 'Release build requires a clean checkout with all source changes committed' }
+if ($Development) { $buildCommit='development' }
 $oldBuildCommit=$env:VISION_BUILD_COMMIT
 $env:VISION_BUILD_COMMIT=$buildCommit
-$packageName="VisionOverlay-$Version-windows-x64-portable"
+$packageName="VisionOverlay-$Version-windows-x64-portable$(if($Development){'-dev'})"
 $dist=Join-Path $root 'dist'
 $destination=Join-Path $dist $packageName
 if ((Test-Path -LiteralPath $destination) -or (Test-Path -LiteralPath ($destination+'.zip'))) { throw 'Output already exists. Choose a new version; release folders are never overwritten.' }
@@ -46,7 +48,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $destination 'components/scripts'),(Join-Path $destination 'components/reference'),(Join-Path $destination 'components/python'),(Join-Path $destination 'licenses') -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $bin 'VisionOverlay.exe') -Destination $destination
     foreach ($name in 'vision-server.exe','capture-probe.exe') { Copy-Item -LiteralPath (Join-Path $bin $name) -Destination (Join-Path $destination 'components') }
-    foreach ($name in 'Runtime.Paths.ps1','Configure-AutoCapture.ps1','Watch-GameCapture.ps1','AutoCapture.State.ps1','Start-RealtimeCapture.ps1','Test-CaptureEnvironment.ps1','sync_wish_history.py','import_wish_history.py') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $destination 'components/scripts') }
+    foreach ($name in 'Runtime.Paths.ps1','Configure-AutoCapture.ps1','Watch-GameCapture.ps1','AutoCapture.State.ps1','Start-RealtimeCapture.ps1','Test-CaptureEnvironment.ps1','Update-Installed.ps1','sync_wish_history.py','import_wish_history.py') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $destination 'components/scripts') }
     $dispatch=Join-Path $root 'packaging/dispatch/gi.json'
     $dispatchHash='e0e1fcbfb6aa5d727367a60574b7688a4da14abe12c5a3bdad3a7fc87c694d18'
     if ((Get-FileHash -LiteralPath $dispatch -Algorithm SHA256).Hash.ToLowerInvariant() -ne $dispatchHash) { throw 'Bundled dispatch file does not match the pinned upstream version' }

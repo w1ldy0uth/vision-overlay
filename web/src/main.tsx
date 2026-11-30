@@ -15,6 +15,7 @@ import { OnslaughtView } from "./OnslaughtView";
 import { ResinStat } from "./ResinStat";
 import { observedStock } from "./upgrades.mjs";
 import { Planner } from "./PlanningView";
+import { useResourceHud } from "./resource-hud";
 import { catalogGoalValues } from "./goal-targets.mjs";
 import { DungeonsView } from "./DungeonsView";
 import { GuidesView } from "./GuidesView";
@@ -156,9 +157,12 @@ function useApp() {
   const followGame=()=>setSelection({profileId:state?.active_game_profile_id??selected,manualSession:null});
   const [connected, setConnected] = useState(false),
     [error, setError] = useState(""),
-    [tick, setTick] = useState(0);
-  const refs = useRef({ selected });
-  refs.current = { selected };
+    [tick, setTick] = useState(0),
+    [liveTick, setLiveTick] = useState(0),
+    [goalsTick, setGoalsTick] = useState(0);
+  const liveProfile = state?.active_game_profile_id;
+  const refs = useRef({ selected, liveProfile });
+  refs.current = { selected, liveProfile };
   useEffect(() => {
     localStorage.setItem("vo.profile", selected);
   }, [selected]);
@@ -185,6 +189,8 @@ function useApp() {
         publish(s);
         last = s.revision;
         setTick((n) => n + 1);
+        setLiveTick((n) => n + 1);
+        setGoalsTick((n) => n + 1);
         setError("");
         stream = new EventSource("/api/v1/events?after=" + last);
         stream.onopen = () => {
@@ -197,6 +203,14 @@ function useApp() {
             if (!newer(change.revision, last)) return;
             last = change.revision;
             if (relevant(change, refs.current.selected)) setTick((n) => n + 1);
+            if (refs.current.liveProfile) {
+              if (refs.current.selected !== refs.current.liveProfile && relevant(change, refs.current.liveProfile)) {
+                setLiveTick((n) => n + 1);
+              }
+              if (change.profile_id === refs.current.liveProfile && change.topics.includes("planner")) {
+                setGoalsTick((n) => n + 1);
+              }
+            }
             if (!refresh)
               refresh = setTimeout(() => {
                 refresh = undefined;
@@ -271,6 +285,8 @@ function useApp() {
     loading,
     reload: () => setTick((n) => n + 1),
     tick,
+    liveTick,
+    goalsTick,
   };
 }
 function pageRoute() {
@@ -352,6 +368,14 @@ function App() {
   });
   useEffect(()=>{localStorage.setItem("vo.characters.favorites",JSON.stringify(favoritesByProfile));},[favoritesByProfile]);
   const catalogVersion = useRef("");
+  useResourceHud({
+    profile: app.state?.active_game_profile_id ?? "",
+    selectedData: app.data,
+    liveTick: app.liveTick,
+    goalsTick: app.goalsTick,
+    catalog,
+    catalogVersion: catalogVersion.current,
+  });
   useEffect(() => {
     let disposed = false,
       running = false;
