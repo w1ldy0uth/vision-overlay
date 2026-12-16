@@ -1,102 +1,65 @@
-# Первый запуск
+[English](USER_GUIDE.md) · [Русский](USER_GUIDE.ru.md)
 
-1. Скачайте установщик для Windows x64 и файл .sha256 из одного релиза. При необходимости сравните
-   `Get-FileHash <установщик.exe> -Algorithm SHA256` с опубликованным значением.
-2. Запустите установщик и подтвердите UAC. Файлы программы по умолчанию находятся в Program Files, данные в LocalAppData.
-3. Откройте Vision Overlay из меню «Пуск». Если переносите данные, выберите старый `portable.json` по подсказке первого запуска. Для десктопного окна нужен Microsoft Edge WebView2 Runtime. Если он недоступен, интерфейс откроется в браузере.
-4. Через предложение первого запуска или меню трея настройте захват: выберите
-   GenshinImpact.exe, дождитесь проверки совместимости и подтвердите UAC.
-   Выбор файла ключей не требуется.
-5. Полностью закройте игру и запустите её обычным способом. До стартового снимка
-   приложение не может считать состояние инвентаря актуальным.
+# First launch
 
-До первого снимка пустой список профилей ожидаем. При входе профиль и сервер
-определяются автоматически. Следующие входы переключают интерфейс на аккаунт
-в игре; селектор позволяет также просматривать сохранённые профили.
+1. Download the Windows x64 installer and its `.sha256` file from the [same release](https://github.com/w1ldy0uth/vision-overlay/releases). To verify the download, compare the output of `Get-FileHash <installer.exe> -Algorithm SHA256` with the published hash.
+2. Run Setup and approve the Windows UAC prompt. By default, program files go into Program Files and user data into LocalAppData.
+3. Open Vision Overlay from Start. To migrate your data, select the old `portable.json` when prompted. The desktop window requires Microsoft Edge WebView2 Runtime. Without it, the interface opens in a browser.
+4. Configure capture from the first-launch prompt or tray menu. Select `GenshinImpact.exe`, wait for the compatibility check and approve UAC. The required shared data file is bundled.
+5. Exit the game completely, then start it as usual. Wait for the initial snapshot before relying on inventory counts.
 
-## Работа и завершение
+The profile list is empty until the first snapshot arrives. Vision Overlay identifies the account and server at login and switches to the active profile on subsequent logins. Use the profile selector to browse saved profiles.
 
-Двойной щелчок по значку в трее открывает интерфейс, правая кнопка — меню.
-Выберите «Открыть в браузере», чтобы открыть тот же локальный интерфейс в браузере.
-В «Настройки → Захваты и снимки» доступны ручной запуск и остановка.
-Захват запускается до подключения к игровой сессии. При запуске посреди игры
-может потребоваться выйти на экран входа и заново войти в мир.
+## Running and closing the app
 
-Закрытие окна или вкладки оставляет сервер и захват запущенными. «Закрыть интерфейс и сервер»
-в трее завершает сервер; настроенный наблюдатель продолжает работать. Захват
-останавливается после полного выхода из игры. Экран входа и смена аккаунта
-не считаются полным выходом из игры.
+Double-click the tray icon to open the interface. Right-click for the menu. **Open in browser** opens the same local interface in your browser. You can start and stop capture manually under **Settings → Captures and snapshots**. Start capture before connecting to the game session. If you started it mid-session, you may need to return to the login screen and enter the world again.
 
-## Удаление
+Closing a window or browser tab leaves the server and capture running. **Close interface and server** in the tray menu shuts down the server. A configured watcher keeps running. Capture ends when you exit the game completely. Returning to the login screen or switching accounts keeps the game process alive.
 
-Закройте игру, дождитесь завершения захвата и выберите «Закрыть интерфейс и сервер» в трее.
-Запустите «Удалить Vision Overlay» из папки Vision Overlay в меню «Пуск» или удалите программу
-через список установленных приложений Windows. Деинсталлятор удалит файлы программы и её
-задачу автозахвата. База, настройки и захваты сохранятся в `%LOCALAPPDATA%\VisionOverlay`.
+## Uninstalling
 
-## Порт сервера
+Exit the game, wait for capture to finish and choose **Close interface and server**. Run **Uninstall Vision Overlay** from the Vision Overlay folder in Start or use Windows Installed apps. The uninstaller removes the program and its automatic capture task. The database, settings and captures remain in `%LOCALAPPDATA%\VisionOverlay`.
 
-Порт — 18789. При конфликте закройте другую копию или задайте другой port
-в data/launcher.json: `{"port":18790}`. Не запускайте захват из двух установок одновременно.
+## Server port
 
-## Оверлей в игре
+The default port is `18789`. If it is busy, close the other instance or add `{"port":18790}` to `launcher.json` in the data folder. Never run capture from two installations simultaneously.
 
-Когда окно Genshin Impact активно, нажмите **Ctrl+Shift+O**. Текущая страница приложения откроется поверх игры с полупрозрачным фоном. Повторное нажатие свернёт оверлей и вернёт фокус игре. Если переключиться на другую программу, оверлей скроется. Десктопное окно можно снова открыть через значок в трее.
+## In-game overlay
 
-Для игры на весь экран с оверлеем рекомендуем выбрать **«Без рамки»** с родным разрешением монитора в меню «Настройки → Графика → Режим экрана». После этого запускайте игру как обычно через HoYoPlay. Обычный оконный режим тоже поддерживается.
+With Genshin Impact focused, press **Ctrl+Shift+O**. Your current page appears over the game with a translucent background. Press the shortcut again to hide it and return focus to the game. Switching to another application hides the overlay. You can reopen the desktop window from the tray.
 
-Пункт **«Запустить Genshin Impact без рамки»** в трее пригодится для разового запуска в этом режиме. Он доступен после полного выхода из игры. Если путь к игре уже указан при настройке захвата, лаунчер использует его. Иначе откроется выбор `GenshinImpact.exe`.
+For a full-screen view, choose **Borderless** at the monitor's native resolution under **Settings → Graphics → Display Mode**, then launch through HoYoPlay as usual. Windowed mode also works. Windows may hide separate overlay windows in exclusive full screen.
 
-В эксклюзивном полноэкранном режиме Windows может не отображать отдельное окно поверх игры. Для обновления игры используйте HoYoPlay.
+For a one-time borderless launch, exit the game completely and choose **Launch Genshin Impact borderless** in the tray menu. The launcher uses the game path saved during capture setup or prompts for `GenshinImpact.exe`. Use HoYoPlay for game updates.
 
-В планировщике нажмите на глаз слева от ресурса, чтобы показать его иконку и счётчик у левого края игры. Можно выбрать до пяти ресурсов для текущего профиля и пресета. Формат счётчика — `в наличии + можно скрафтить / нужно всего`. Если запас не подтверждён, вместо количества в наличии появится `?`. Панель пропускает ввод в игру и скрывается при открытии полного интерфейса.
+In the planner, click the eye beside a resource to display its icon and count along the left edge of the game. Select up to five resources per profile and preset. The counter reads `in stock + craftable / total needed`. A `?` indicates unconfirmed stock. The panel passes input through to the game and hides when you open the full overlay.
 
-## Молитвы и планировщик
+## Wishes and planning
 
-Для синхронизации молитв иногда нужно открыть игровую страницу истории и дождаться
-загрузки: используется действующий доступ из локального кеша. Если история могла
-пропустить молитвы, live-результаты временно скрываются до согласования истории.
-Неизвестный pity/гарант не заменяется выдуманным числом.
+If Wish sync needs fresh access, open the in-game Wish history and wait for the list to load. If pulls may be missing, the app temporarily hides live results until it reconciles the history. Unknown pity and guarantee values stay unknown.
 
-Папка игры берётся из настройки захвата; если её нет, используется лог игры.
-Ссылка и authkey считываются из веб-кеша при каждой синхронизации; вводить их
-вручную не нужно. Просроченный доступ требует повторного открытия истории в игре.
-Свежая ссылка не исправляет сетевую недоступность API: проверьте VPN, если история
-не загружается. Приложение не меняет маршруты Windows и настройки VPN.
+The app locates the game folder through capture settings or the game log. On each sync it reads the URL and `authkey` from the local web cache. No manual entry is required. Reopen the in-game history if access expires. If the API is unreachable, check your connection and any VPN. Vision Overlay leaves your VPN settings and Windows routes unchanged.
 
-Для выбора исходящего IPv4-интерфейса только для запросов истории можно создать
-`data/wish-sync.json` с `{"interface_index":N}`, где N — текущий InterfaceIndex
-нужного подключения из `Get-NetIPInterface -AddressFamily IPv4`. Индекс зависит
-от компьютера и может измениться. Без файла используется обычная маршрутизация.
-После изменения нажмите «Синхронизировать»; перезапуск приложения не требуется.
+To select an outgoing IPv4 interface for Wish history requests only, create `wish-sync.json` in the data folder with `{"interface_index":N}`. Replace `N` with the current `InterfaceIndex` from `Get-NetIPInterface -AddressFamily IPv4`. Interface indices are machine-specific and can change. Without this file, Windows uses the normal route. Click **Sync** to apply the change without restarting.
 
-Планировщик использует подтверждённые уровни и количества. Материалы распределяются
-между целями с учётом приоритета и гарантированного крафта. Неизвестное количество
-и потерю синхронизации необходимо устранить для точного планирования.
+The planner uses confirmed levels and quantities. It allocates materials by priority and includes guaranteed crafts. Resolve unknown counts and synchronization gaps before relying on the totals.
 
-## Баг-репорт
+## Character builds
 
-Если захват не запускается, выполните из папки распакованного приложения:
+Open the calculator and choose **Add build**. Pick a character, adjust the level, talents, weapon and artifacts, then compare the build with your profile. Owned characters start with their current gear. You can also build from scratch. Save a named build to edit or delete it later. The preview includes permanent personal bonuses and excludes temporary combat buffs and party effects.
+
+## Reporting problems
+
+If capture fails to start, open PowerShell in the application folder and run the following command.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\components\scripts\Test-CaptureEnvironment.ps1
 ```
 
-Команда не требует повышения прав и не начинает захват. Она выводит сборку Windows,
-версию системной PktMonApi.dll и список отсутствующих функций realtime API,
-без данных аккаунта. В auto-режиме используется новый API PacketMonitor* при его
-наличии, иначе PktMon/ETW. Ошибки прав и запуска не вызывают скрытого переключения.
-ETW не может делить глобальный PktMon с внешней диагностикой: если он уже занят
-или установлены фильтры, приложение откажется от запуска, оставив их нетронутыми.
-Неизвестный формат вывода списка фильтров также требует ручной проверки.
-Потери ETW, переполнение очереди и ошибки разбора приостанавливают live-трекинг.
+The check runs without elevation and does not start capture. It reports the Windows build, the system `PktMonApi.dll` version and missing real-time API functions. It omits account data.
 
-Для принудительной проверки ETW из исходников можно использовать
-`Start-RealtimeCapture.ps1 -CaptureBackend etw`. Обычно оставляйте режим `auto`.
-Windows 10 требует отдельной живой проверки на фактической сборке ОС.
+Automatic mode uses the `PacketMonitor*` API when available and PktMon/ETW otherwise. Permission or startup errors do not silently switch backends. ETW needs exclusive use of the global PktMon session. If another tool is using it or filters are configured, capture stops without changing them. Unrecognized filter-list output requires manual review. ETW loss, queue overflow and parsing errors suspend live tracking.
 
-В «Настройки → Захваты и снимки» выберите захват, опишите проблему и подготовьте ZIP.
-Raw включается отдельно. Архив содержит UID и игровые данные, raw — сессионные
-сетевые данные. Не прикладывайте непроверенный архив к публичному issue.
-Укажите версию приложения/игры, Windows, время, шаги, ожидаемый и фактический результат.
-Не публикуйте collector token, authkey, ссылки авторизации и папку data целиком.
+When testing from source, use `Start-RealtimeCapture.ps1 -CaptureBackend etw` to force ETW. Leave the backend on `auto` for normal use. On Windows 10, check compatibility on the actual OS build.
+
+Under **Settings → Captures and snapshots**, select the capture, describe the issue and export a ZIP. Raw packets are optional. The archive retains UIDs and game data. Raw packets can contain session details. Review the archive before attaching anything to a public issue. Include app, game and Windows versions, time, steps to reproduce, expected behavior and actual results. Keep collector tokens, `authkey` values, authorization links and your complete data folder private. See the [security policy](../SECURITY.md).

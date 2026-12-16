@@ -1,3 +1,5 @@
+[English](PORTABLE_BACKUP_V1.md) · [Русский](PORTABLE_BACKUP_V1.ru.md)
+
 # Portable backup v1 (.visionbackup)
 
 The file is a ZIP archive with exactly four unique, fixed entries:
@@ -6,17 +8,17 @@ The file is a ZIP archive with exactly four unique, fixed entries:
   application_version, database_schema_version, RFC3339 created_at, decimal-string
   revision, profiles (all UID/server identities), files (size and SHA256 for each payload).
 - database.sqlite3: a consistent SQLite Backup API snapshot, including current
-  facts, archived snapshots/events/wishes when stored, and future persisted planner data.
+  facts, archived snapshots/events/wishes when stored, planner presets, goals and saved character builds.
 - settings.json: schema_version=1, locale=ru, selected_profile_id=null or an existing
   profile UUID. Currently these are the implemented portable preferences. Future
   view/overlay preferences require a compatible schema extension.
 - catalog.json: schema_version=1, sources with the bundled item/avatar/achievement
   catalog revisions. Catalog assets are supplied by the application, not embedded here.
 
-Maximum compressed archive512MiB; database2GiB; other entries64KiB each.
+Maximum compressed archive size is 512 MiB. The database limit is 2 GiB and other entries are limited to 64 KiB each.
 Unknown names, duplicate entries, invalid sizes, format versions, hashes, database
 schema, foreign keys and migration checksums are rejected. Entry names are never
-used as extraction paths. Schemas 2, 3 and 4 are supported; older schemas are upgraded in staging.
+used as extraction paths. Database schemas 2 through 10 are supported. Earlier supported schemas are upgraded in staging.
 Schema 4 includes retention bookkeeping. On restore, local artifact references
 are protected/marked missing and cleanup jobs/adoption state are reset.
 SHA256 detects file damage; the archive is not signed or encrypted.
@@ -77,23 +79,9 @@ otherwise it downloads the file through browser settings. Restore file selection
 uses a standard file input. A browser refusing save-file access should use the
 CLI output path; the fallback download path depends on browser settings.
 
-## Схема5 (15.11.2026)
+## Database schema history
 
-Переносимые копии включают wish_records и wish_imports: историю молитв и
-метаданные импортов по профилям. Текущий exporter указывает database_schema_version=5;
-импорт поддерживает схемы2–5. Для старых копий таблицы молитв создаются миграцией.
-Подтверждение непрерывности live-истории из старой копии не выводится.
-
-## Схема6 (15.11.2026)
-
-wish_sync_state сохраняет последнее состояние/время загрузки по профилю
-и исходной игровой сессии. Экспорт указывает схему6, импорт поддерживает2–6.
-Состояние synced не подтверждает актуальность после restore: live-контекст
-и leases очищаются, а активная сессия повторно проверяется при чтении статуса.
-
-## Схема7 (15.11.2026)
-
-planner_goals хранит пользовательские цели по profile_id, GUID сущности и
-версии записи. Полностью входит в копию; снимки игры цели не заменяют.
-Exporter использует схему7, importer принимает2–7. При восстановлении старой
-копии таблица целей создаётся пустой миграцией.
+- **5 (2026-11-15)** added per-profile Wish history and import metadata in `wish_records` and `wish_imports`. The exporter used schema 5 and accepted schemas 2–5. Migrations create missing tables without assuming continuous live history.
+- **6 (2026-11-15)** added `wish_sync_state` for the latest synchronization status and time per profile and source game session. The exporter used schema 6 and accepted schemas 2–6. After restore, `synced` alone cannot establish freshness. The app clears live context and leases and checks the active session when reading status.
+- **7 (2026-11-15)** added `planner_goals` with profile ID, entity GUID and record version. Goals survive game snapshots. The exporter used schema 7 and accepted schemas 2–7. Migration creates an empty table for older backups.
+- **8–10** added live Wishes, planner presets and character builds in that order. Version 1.0.0 exports schema 10 and accepts schemas 2–10.

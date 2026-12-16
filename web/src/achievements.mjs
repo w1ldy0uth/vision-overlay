@@ -43,7 +43,7 @@ export function achievementGroups(rows, catalog) {
 }
 
 /** @param {any} group @param {Record<string, any>} catalog */
-export function achievementMatches(group, catalog, status, category, search) {
+export function achievementMatches(group, catalog, status, category, search, tags = "") {
   return (
     (category === "all" ||
       String(group.meta.goal_id ?? "unknown") === category) &&
@@ -55,7 +55,7 @@ export function achievementMatches(group, catalog, status, category, search) {
     ) &&
     group.stages.some((row) => {
       const a = catalog[row.entity_key] ?? {};
-      return `${a.name ?? ""} ${a.description ?? ""} ${row.entity_key}`
+      return `${a.name ?? ""} ${a.description ?? ""} ${row.entity_key} ${tags}`
         .toLocaleLowerCase("ru")
         .includes(search.toLocaleLowerCase("ru"));
     })

@@ -1,63 +1,55 @@
+[English](README.md) · [Русский](README.ru.md)
+
 # Vision Overlay
 
-Локальное Windows-приложение для отслеживания инвентаря и прогресса Genshin Impact.
-Для Windows доступны установщик и переносимая версия. Веб-интерфейс доступен в десктопном окне и поверх игры.
+Vision Overlay is a local Windows companion for Genshin Impact. Track your inventory and progress, plan upgrades and compare builds on the desktop or over the game.
 
-## Возможности
+## Get started
 
-- Автоматический захват при запуске игры, ручной запуск и штатная остановка.
-- Инвентарь, персонажи, экипировка, таланты, созвездия, отряды, профиль и достижения.
-- Live-обновления и автоматическое переключение аккаунта/сервера.
-- Импорт доступной истории молитв, live-результаты, pity и событийные гарантии.
-- Планировщик улучшений, распределение материалов и гарантированный крафт.
-- SQLite, резервные копии, управление хранением, обновляемый справочник и диагностика.
+Download the [Windows x64 installer](https://github.com/w1ldy0uth/vision-overlay/releases/download/v1.0.0/VisionOverlay-1.0.0-windows-x64-setup.exe) or the [portable ZIP](https://github.com/w1ldy0uth/vision-overlay/releases/download/v1.0.0/VisionOverlay-1.0.0-windows-x64-portable.zip). [All releases and SHA-256 checksums](https://github.com/w1ldy0uth/vision-overlay/releases).
 
-## Скачать и запустить
+| Edition | Start | Where your data lives |
+|---|---|---|
+| Installer | Run Setup, then open Vision Overlay from Start. The default installation folder is `%ProgramFiles%\Vision Overlay`. On first launch you can import a portable installation. | `%LOCALAPPDATA%\VisionOverlay` |
+| Portable | Extract the entire ZIP into a writable folder and run `VisionOverlay.exe`. | `data` next to the executable |
 
-Скачайте `VisionOverlay-<версия>-windows-x64-setup.exe` из [Releases](https://github.com/w1ldy0uth/vision-overlay/releases)
-и запустите установщик. По умолчанию файлы программы размещаются в
-`%ProgramFiles%\Vision Overlay`, а данные пользователя в `%LOCALAPPDATA%\VisionOverlay`.
-Откройте Vision Overlay из меню «Пуск». При первом запуске можно перенести данные
-из старой переносимой версии.
+1. Open the system tray menu and choose **Configure / enable automatic capture**. Select `GenshinImpact.exe` and approve the Windows UAC prompt.
+2. Fully exit the game, launch it normally through HoYoPlay and sign in. Wait for the first snapshot to populate your profile.
+3. For a full-screen overlay, select **Borderless** at your monitor's native resolution under **Settings → Graphics → Display Mode** in the game. Press **Ctrl+Shift+O** to show or hide Vision Overlay.
 
-Чтобы запустить переносимую версию, скачайте `VisionOverlay-<версия>-windows-x64-portable.zip`, распакуйте его в папку, доступную для записи, и запустите `VisionOverlay.exe`. Данные сохраняются в папке `data` рядом с EXE.
+The desktop window needs Microsoft Edge WebView2 Runtime. If it is unavailable, the interface opens in a browser. The packages include the shared `gi.json` file from a pinned source with a recorded SHA-256 hash. They contain no personal profiles, databases or account tokens. You do not need to install Rust, Node.js or Python to run Vision Overlay.
 
-Откроются десктопное окно и значок в трее. Если WebView2 Runtime недоступен, интерфейс откроется в браузере. Через меню значка
-выберите «Настроить / включить автозахват», укажите `GenshinImpact.exe` и подтвердите UAC.
-Затем полностью закройте и запустите игру. Дождитесь первого снимка и синхронизации.
+## Features
 
-Для игры на весь экран с оверлеем рекомендуем выбрать **«Без рамки»** в меню «Настройки → Графика → Режим экрана» Genshin Impact. Запускайте игру через HoYoPlay как обычно. Оверлей открывается и сворачивается сочетанием **Ctrl+Shift+O**.
+- Start capture automatically with the game or control it manually. Switch profiles by account and server as you play.
+- Browse inventory, characters, equipment, talents, constellations, parties, profile details and achievements with live updates.
+- Import available Wish history and track live pulls, pity and event guarantees.
+- Plan upgrades, allocate materials, count guaranteed crafts and pin up to five resources over the game.
+- Compare character builds, read guides, browse domains and endgame cycles, and explore the interactive map.
+- Manage local SQLite backups, retention, catalog updates and diagnostic exports.
 
-Rust, Node.js и системный Python пользователю не нужны. Общий gi.json включён
-с закреплённым источником и SHA256. Профили, БД и токены аккаунта в установщик не входят.
+## Compatibility
 
-Живой захват выбирает backend по доступным функциям системной PktMonApi.dll:
-новый PacketMonitor realtime API либо совместимый PktMon/ETW для Windows 10.
-Для ETW требуется свободный PktMon и пустой список глобальных фильтров; чужие
-сессии и фильтры приложение не останавливает и не очищает. Поддержка Windows 10
-пока экспериментальная и требует живой проверки на машине тестера.
-Живые проверки основного backend проводились на Windows 11 и глобальном клиенте GenshinImpact.exe. Нужны Windows PowerShell 5.1 и права администратора
-для фонового захвата. Сервер и интерфейс работают без повышения прав.
+Use Windows x64, Windows PowerShell 5.1 and the global `GenshinImpact.exe` client. Only the background capture component needs administrator rights. The interface and local server run as a regular user.
 
-**Ограничения беты:** проверка на чистой Windows отложена, EXE и PowerShell-скрипты
-не подписаны. Поддерживается проверенная сборка игры; после обновления игры может
-потребоваться совместимая версия декодера. Игровой оверлей рассчитан на оконный и безрамочный режимы.
+Vision Overlay checks the available functions in `PktMonApi.dll` and selects either the PacketMonitor real-time API or the PktMon/ETW fallback for Windows 10. ETW needs an idle PktMon session and an empty global filter list. The app leaves other sessions and filters alone. Windows 10 compatibility varies by build. The primary backend has been tested on Windows 11.
 
-## Документация
+The executables and PowerShell scripts are unsigned. Game updates may require a compatible decoder. The overlay supports windowed and borderless modes. Exclusive full screen may hide the overlay.
 
-- [Первый запуск](guides/USER_GUIDE.md)
-- [Сборка из чистого клона и проверки](guides/BUILD.md)
-- [Обновление, перенос и удаление](guides/MAINTENANCE.md)
-- [Архитектура и ограничения](guides/ARCHITECTURE.md)
-- [Изменения версий](CHANGELOG.md)
-- [Участие в разработке](CONTRIBUTING.md)
-- [Безопасность](SECURITY.md)
-- [Сторонний код и данные](THIRD_PARTY_NOTICES.md)
+## Documentation
 
-## Разработка
+- [First launch and troubleshooting](guides/USER_GUIDE.md)
+- [Build from a clean clone and run checks](guides/BUILD.md)
+- [Update, migrate or uninstall](guides/MAINTENANCE.md)
+- [Architecture and limitations](guides/ARCHITECTURE.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+- [Third-party code and data](THIRD_PARTY_NOTICES.md)
 
-Нужны Windows x64, Git, Rust/MSVC 1.99.1 с C++ Build Tools и Node.js 24.
-Для тестов нужен Python 3.14 с зависимостями из requirements-dev.txt.
+## Development
+
+Use Windows x64, Git, Rust/MSVC 1.99.1, Visual Studio C++ Build Tools and Node.js 24. Tests also require Python 3.14 and the packages in `requirements-dev.txt`.
 
 ```powershell
 git clone https://github.com/w1ldy0uth/vision-overlay.git
@@ -65,14 +57,8 @@ cd vision-overlay
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ./scripts/Build-Portable.ps1
 ```
 
-Полный начальный справочник включён как проверяемый сжатый пакет в packaging/catalog.
-Сборка не читает БД, профили, ключи или кеши из другой установки. Результат — в dist;
-рядом с ZIP создаётся SHA256. Версия определяется workspace.package.version
-в Cargo.toml, коммит сборки записывается в манифест и диагностику.
+The build verifies the compressed catalog under `packaging/catalog`. It does not read databases, profiles, keys or caches from other installations. Find the ZIP and its SHA-256 checksum in `dist`. The version comes from `workspace.package.version` in `Cargo.toml`. Both the manifest and diagnostics record the build commit.
 
-## Лицензия и источники
+## License and attribution
 
-Собственный код — [Apache-2.0](LICENSE). Лицензии сторонних компонентов сохранены;
-это не распространяет Apache-2.0 на игровые данные и изображения. Vision Overlay —
-неофициальный companion, не связанный с HoYoverse. Игровые названия, тексты,
-изображения и товарные знаки принадлежат их правообладателям.
+The project's original code is licensed under [Apache-2.0](LICENSE). Third-party licenses remain in effect. Game data and artwork are outside the scope of the project's license. Vision Overlay is an unofficial companion unaffiliated with HoYoverse. Game names, text, images and trademarks belong to their respective owners.

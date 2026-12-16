@@ -534,6 +534,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
     unsafe { DefWindowProcW(hwnd, message, w, l) }
 }
+pub(crate) fn app_icon() -> HICON {
+    // MAKEINTRESOURCEW(1) selects the icon embedded by build.rs.
+    unsafe { LoadIconW(GetModuleHandleW(null()), std::ptr::without_provenance(1)) }
+}
+
 struct Tray {
     hwnd: HWND,
     icon: NOTIFYICONDATAW,
@@ -569,7 +574,7 @@ impl Tray {
             icon.uID = 1;
             icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             icon.uCallbackMessage = CALLBACK;
-            icon.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+            icon.hIcon = app_icon();
             let label = wide("Vision Overlay — двойной клик: открыть; ПКМ: меню");
             icon.szTip[..label.len()].copy_from_slice(&label);
             ensure!(
@@ -733,6 +738,8 @@ pub fn run(layout: Layout) -> Result<()> {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         Some(Tray::new()?)
     };
+    let mut notifications =
+        (!headless).then(|| crate::notifications::Notifications::new(&layout.data));
     let mut window = None;
     if let Some(tray) = tray.as_ref()
         && unsafe {
@@ -770,6 +777,9 @@ pub fn run(layout: Layout) -> Result<()> {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+        }
+        if let Some(notifications) = &mut notifications {
+            notifications.update(window.as_ref().is_some_and(AppWindow::english));
         }
         let action = ACTION.swap(0, Ordering::Relaxed);
         let open_requested =

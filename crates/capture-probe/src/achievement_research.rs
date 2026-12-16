@@ -1,4 +1,4 @@
-//! Research-only protocol7.2 achievement baseline observations.
+//! Parses the achievement records carried by supported game protocols.
 use anyhow::{Result, ensure};
 use protobuf::CodedInputStream;
 use serde_json::{Value, json};
@@ -9,6 +9,15 @@ pub fn parse(body: &[u8]) -> Result<Value> {
 }
 
 pub fn parse_records(body: &[u8], field: u32) -> Result<Vec<Value>> {
+    parse_rows(body, field, [9, 7, 8, 6, 4])
+}
+
+pub fn parse_records_73(body: &[u8]) -> Result<Vec<Value>> {
+    parse_rows(body, 10, [11, 6, 3, 12, 8])
+}
+
+fn parse_rows(body: &[u8], field: u32, layout: [u32; 5]) -> Result<Vec<Value>> {
+    let [id_field, status, total, current, finish] = layout;
     ensure!(
         body.len() <= 2 * 1024 * 1024,
         "Achievement snapshot too large"
@@ -35,20 +44,20 @@ pub fn parse_records(body: &[u8], field: u32) -> Result<Vec<Value>> {
                 fields.insert(tag >> 3, input.read_uint64()?);
             } else {
                 ensure!(
-                    !matches!(tag >> 3, 4 | 6 | 7 | 8 | 9),
+                    !layout.contains(&(tag >> 3)),
                     "Invalid achievement wire type"
                 );
                 protobuf::rt::skip_field_for_tag(tag, &mut input)?;
             }
         }
         let id = *fields
-            .get(&9)
+            .get(&id_field)
             .ok_or_else(|| anyhow::anyhow!("Missing achievement ID"))?;
         ensure!(
             id > 0 && id <= u64::from(u32::MAX) && ids.insert(id),
             "Invalid or duplicate achievement ID"
         );
-        records.push(json!({"achievement_id":id,"status_code":fields.get(&7).copied().unwrap_or(0),"total_progress":fields.get(&8).copied().unwrap_or(0),"current_progress":fields.get(&6).copied(),"finish_unix":fields.get(&4).copied().unwrap_or(0),"raw_scalar_fields":fields}));
+        records.push(json!({"achievement_id":id,"status_code":fields.get(&status).copied().unwrap_or(0),"total_progress":fields.get(&total).copied().unwrap_or(0),"current_progress":fields.get(&current).copied(),"finish_unix":fields.get(&finish).copied().unwrap_or(0),"raw_scalar_fields":fields}));
     }
     ensure!(!records.is_empty(), "No achievement records");
     Ok(records)

@@ -153,6 +153,11 @@ impl Normalizer {
                 "Only a fresh live log can be relayed"
             );
             self.legacy_sequence = sequence;
+            // Source must stay identical throughout a capture, including reconnects.
+            // Legacy journals keep their original hashes.
+            if data["decoder_protocol"] == "auto" {
+                self.source.protocol_version = "auto".into();
+            }
             let mut configuration = json!({"raw_recording":data["recording_mode"],"decoder_revision":data["decoder_revision"]});
             if let Some(value) = data.get("wish_tracking") {
                 configuration["wish_tracking"] = value.clone();
@@ -197,7 +202,11 @@ impl Normalizer {
             );
             if self.profile.is_none() {
                 self.profile = Some(key);
-                out.push(self.event(raw,"identity.confirmed",json!({"evidence":{"uid_source":"login_packet","region_source":region_source,"login_verified":true}}))?);
+                let mut proof = json!({"uid_source":"login_packet","region_source":region_source,"login_verified":true});
+                if let Some(version @ ("7.2" | "7.3")) = data["protocol_version"].as_str() {
+                    proof["protocol_version"] = json!(version);
+                }
+                out.push(self.event(raw, "identity.confirmed", json!({"evidence":proof}))?);
             }
         }
         if kind == "wish_completed" {

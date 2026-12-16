@@ -133,7 +133,7 @@ jobs:
           commit="$(git rev-parse HEAD)"
           python3 scripts/validate_release_asset.py release-assets --tag "$RELEASE_TAG" --commit "$commit"
           python3 scripts/validate_installer_asset.py release-assets --tag "$RELEASE_TAG" --commit "$commit"
-      - name: Publish verified prerelease
+      - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -142,5 +142,11 @@ jobs:
           version="${RELEASE_TAG#v}"
           portable="release-assets/VisionOverlay-$version-windows-x64-portable.zip"
           setup="release-assets/VisionOverlay-$version-windows-x64-setup.exe"
-          gh release create "$RELEASE_TAG" "$portable" "$portable.sha256" "$setup" "$setup.sha256" --verify-tag --draft --prerelease --title "Vision Overlay $RELEASE_TAG" --notes-file packaging/release-notes.md
-          gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+          flags=()
+          latest=true
+          if [[ "$version" == *-beta.* ]]; then
+            flags+=(--prerelease)
+            latest=false
+          fi
+          gh release create "$RELEASE_TAG" "$portable" "$portable.sha256" "$setup" "$setup.sha256" --verify-tag --draft "${flags[@]}" --title "Vision Overlay $RELEASE_TAG" --notes-file packaging/release-notes.md
+          gh release edit "$RELEASE_TAG" --draft=false --latest="$latest"

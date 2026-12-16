@@ -14,6 +14,31 @@ fn regions() -> BTreeMap<String, String> {
 }
 
 #[tokio::test]
+async fn verified_version_is_session_evidence_and_does_not_change_capture_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("version.db")).await.unwrap();
+    let capture = uuid::Uuid::new_v4().to_string();
+    let mut n = Normalizer::new(&capture).unwrap();
+    let mut raw = rows()[..3].to_vec();
+    raw[0]["data"]["decoder_protocol"] = json!("auto");
+    raw[1]["data"]["protocol_version"] = json!("7.3");
+    let mut verified = false;
+    for row in raw {
+        let events = n.feed(&row, &regions()).unwrap();
+        for event in &events {
+            assert_eq!(event["source"]["protocol_version"], "auto");
+            if event["kind"] == "identity.confirmed" {
+                assert_eq!(event["payload"]["evidence"]["protocol_version"], "7.3");
+                verified = true;
+            }
+        }
+        store.ingest(&capture, events).await.unwrap();
+    }
+    assert!(verified);
+    assert_eq!(store.profiles().await.unwrap().as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn wish_reply_is_a_separate_durable_notification_without_mutating_inventory() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("wish.db")).await.unwrap();

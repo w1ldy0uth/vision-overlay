@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::profile_protocol::{nested, uint_fields};
 
 pub const EXALTED_RESPONSE: u16 = 20472;
+pub const ACTIVITY_73: u16 = 23215;
 
 #[derive(Default)]
 pub struct State {
@@ -47,16 +48,24 @@ impl State {
     pub fn apply(&mut self, command: u16, body: &[u8], uid: &str) -> Result<Option<Value>> {
         let before = self.snapshot();
         match command {
-            23766 => {
+            23766 | ACTIVITY_73 => {
                 // ActivityScheduleInfoNotify, activity 5269 is Stygian Onslaught.
                 let mut schedule = None;
-                for (_, entry) in nested(body)?.into_iter().filter(|(field, _)| *field == 4) {
-                    let fields = uint_fields(&entry, &[4, 5, 10, 11, 12])?;
-                    if fields.get(&5) != Some(&5269) || fields.get(&12) != Some(&1) {
+                let (list, activity, cycle, start, end) = if command == ACTIVITY_73 {
+                    (7, 15, 14, 3, 10)
+                } else {
+                    (4, 5, 10, 4, 11)
+                };
+                for (_, entry) in nested(body)?
+                    .into_iter()
+                    .filter(|(field, _)| *field == list)
+                {
+                    let fields = uint_fields(&entry, &[start, activity, cycle, end, 12])?;
+                    if fields.get(&activity) != Some(&5269) || fields.get(&12) != Some(&1) {
                         continue;
                     }
                     if let (Some(&id), Some(&starts), Some(&ends)) =
-                        (fields.get(&10), fields.get(&4), fields.get(&11))
+                        (fields.get(&cycle), fields.get(&start), fields.get(&end))
                     {
                         ensure!(
                             id > 0
@@ -75,9 +84,13 @@ impl State {
                     self.schedule = Some(schedule);
                 }
             }
-            9233 => {
+            9233 | crate::player_research::SOCIAL_73 => {
                 // Social detail can also describe another player. Only accept this login's UID.
-                for (_, entry) in nested(body)?.into_iter().filter(|(field, _)| *field == 2) {
+                let list = if command == 9233 { 2 } else { 6 };
+                for (_, entry) in nested(body)?
+                    .into_iter()
+                    .filter(|(field, _)| *field == list)
+                {
                     let fields = uint_fields(&entry, &[1, 37, 38, 39])?;
                     if fields.get(&1).is_none_or(|id| id.to_string() != uid) {
                         continue;

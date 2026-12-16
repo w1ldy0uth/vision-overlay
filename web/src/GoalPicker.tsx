@@ -1,5 +1,6 @@
+import { useViewFilters } from "./useViewFilters";
 import { gameText, tr, uiLocale } from "./i18n.mjs";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { CharacterGrid, elements } from "./CharacterGrid";
 import { InventoryGrid } from "./InventoryViews";
 import { characterElement } from "./characters.mjs";
@@ -21,7 +22,8 @@ function rarityOf(row: GoalChoice, catalog: any): number {
   return Number((avatarRarities.rows as Record<string, number>)[avatar_id] ?? 0);
 }
 
-export function GoalPicker({ choices, catalog, characters, name, onSelect, onClose }: {
+export function GoalPicker({ profile, choices, catalog, characters, name, onSelect, onClose }: {
+  profile: string;
   choices: GoalChoice[];
   catalog: any;
   characters: Row[];
@@ -30,11 +32,9 @@ export function GoalPicker({ choices, catalog, characters, name, onSelect, onClo
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [collection, setCollection] = useState<GoalChoice["collection"]>("characters");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState("name");
-  const [type, setType] = useState("");
-  const [rarity, setRarity] = useState("");
+  const [{collection}, updateTab] = useViewFilters(profile+".picker", {collection:"characters"});
+  const [{search,sort,type,rarity}, update] = useViewFilters(profile+".picker."+collection,
+    {search:"",sort:"name",type:"",rarity:""});
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -65,21 +65,23 @@ export function GoalPicker({ choices, catalog, characters, name, onSelect, onClo
       <div className="goal-picker-tabs" aria-label={tr("Виды целей")}>
         {(["characters", "weapons"] as const).map(id => <button key={id} type="button"
           aria-pressed={collection === id}
-          onClick={() => { setCollection(id); setType(""); setRarity(""); }}>
+          onClick={() => updateTab({collection:id})}>
           {id === "characters" ? tr("Персонажи") : tr("Оружие")}
         </button>)}
       </div>
       <div className="goal-picker-filters">
-        <input aria-label={tr("Поиск по названию")} placeholder={tr("Поиск по названию")} autoFocus value={search} onChange={e => setSearch(e.target.value)} />
-        <select aria-label={tr("Сортировка")} value={sort} onChange={e => setSort(e.target.value)}>
+        <input aria-label={tr("Поиск по названию")} placeholder={tr("Поиск по названию")} autoFocus value={search} onChange={e => update({search:e.target.value})} />
+        <select aria-label={tr("Сортировка")} value={sort} onChange={e => update({sort:e.target.value})}>
           <option value="name">{tr("По названию")}</option><option value="level">{tr("По уровню")}</option>
         </select>
-        <select aria-label={isCharacter ? tr("Стихия") : tr("Тип оружия")} value={type} onChange={e => setType(e.target.value)}>
+        <select aria-label={isCharacter ? tr("Стихия") : tr("Тип оружия")} value={type} onChange={e => update({type:e.target.value})}>
           <option value="">{isCharacter ? tr("Все стихии") : tr("Все типы")}</option>
+          {type && !typeOptions.some(([id])=>id===type) && <option value={type}>{gameText(tr(type))} · 0</option>}
           {typeOptions.map(([id, label]) => <option key={id} value={id}>{gameText(tr(label))}</option>)}
         </select>
-        <select aria-label={tr("Редкость")} value={rarity} onChange={e => setRarity(e.target.value)}>
+        <select aria-label={tr("Редкость")} value={rarity} onChange={e => update({rarity:e.target.value})}>
           <option value="">{tr("Любая редкость")}</option>
+          {rarity && !rarityOptions.includes(Number(rarity)) && <option value={rarity}>{rarity} ★ · 0</option>}
           {rarityOptions.map(value => <option key={value} value={value}>{value} ★</option>)}
         </select>
       </div>

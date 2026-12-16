@@ -1,17 +1,19 @@
+import { useViewFilters } from "./useViewFilters";
 import { tr, uiLocale } from "./i18n.mjs";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { ItemIcon } from "./InventoryViews";
 import { guideAvatarId, guideCharacters, guideHref, matchesGuideElements, travelerGuideId, type GuideCatalog } from "./character-guides";
 import { CharacterGuideContent } from "./CharacterGuideContent";
 import { CharacterElementFilters } from "./CharacterGrid";
 
-export function GuidesView({ catalog, selectedId, catalogError }: {
+export function GuidesView({ profile, catalog, selectedId, catalogError }: {
+  profile: string;
   catalog: GuideCatalog;
   selectedId?: string;
   catalogError: boolean;
 }) {
-  const [search, setSearch] = useState("");
-  const [selectedElements, setSelectedElements] = useState<string[]>([]);
+  const [{search, selectedElements}, update] = useViewFilters(profile + (selectedId ? ".guide" : ".guides"),
+    {search:"",selectedElements:[] as string[]});
   const characters = useMemo(() => guideCharacters(catalog), [catalog]);
   if (!catalog.avatarMetadata) {
     return <div className="empty">{catalogError ? tr("Справочник персонажей недоступен.") : tr("Загружаем список персонажей…")}</div>;
@@ -35,8 +37,8 @@ export function GuidesView({ catalog, selectedId, catalogError }: {
   return <section className="panel guide-list" aria-label={tr("Гайды по персонажам")}>
     <div className="guide-list-filters">
       <input type="search" aria-label={tr("Поиск персонажа")} placeholder={tr("Поиск по имени")} value={search}
-        onChange={event => setSearch(event.target.value)} />
-      <CharacterElementFilters selected={selectedElements} onChange={setSelectedElements} />
+        onChange={event => update({search:event.target.value})} />
+      <CharacterElementFilters selected={selectedElements} onChange={selectedElements => update({selectedElements})} />
     </div>
     {visible.length ? <ul className="guide-roster">
       {visible.map(({ id, name, icon }) => <li key={id}>

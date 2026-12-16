@@ -1,3 +1,6 @@
+import { Calculator } from "./BuildCalculator";
+import { achievementTags } from "./achievement-tags.mjs";
+import { useViewFilters } from "./useViewFilters";
 import { gameText, language, loadGameLanguage, localizeGameData, setLanguage, tr, uiLocale } from "./i18n.mjs";
 import {DiagnosticExport} from "./DiagnosticExport";
 import {artifactStats} from "./equipment-details.mjs";
@@ -292,7 +295,7 @@ function useApp() {
 function pageRoute() {
   const hash = window.location.hash;
   if (/^#guides(?:\/\d+)?$/.test(hash) ||
-      hash === "#abyss" || hash === "#theater" || hash === "#onslaught" || hash === "#dungeons" || hash === "#map") return hash.slice(1);
+      hash === "#abyss" || hash === "#theater" || hash === "#onslaught" || hash === "#dungeons" || hash === "#map" || hash === "#calculator") return hash.slice(1);
   return null;
 }
 
@@ -321,33 +324,10 @@ function App() {
     [catalogError, setCatalogError] = useState(false),
     [catalogTick, setCatalogTick] = useState(0),
     [baseTab, setBaseTab] = useState(initialTab),
-    [category, setCategory] = useState(() => {
-      const saved = localStorage.getItem("vo.inventory.category");
-      return inventoryCategories.some(([id]) => id === saved)
-        ? saved!
-        : "development";
-    }),
     [inventoryDeveloper, setInventoryDeveloper] = useState(false),
-    [search, setSearch] = useState(
-      localStorage.getItem("vo.inventory.search") ?? "",
-    ),
-    [sort, setSort] = useState(
-      localStorage.getItem("vo.inventory.sort") ?? "game",
-    ),
     [inventoryView, setInventoryView] = useState(
       localStorage.getItem("vo.inventory.view") === "list" ? "list" : "grid",
     ),
-    [inventoryFilters, setInventoryFilters] = useState<
-      Record<string, { subtype?: string; rarity?: string }>
-    >(() => {
-      try {
-        return (
-          JSON.parse(localStorage.getItem("vo.inventory.filters") ?? "{}") ?? {}
-        );
-      } catch {
-        return {};
-      }
-    }),
     [detail, setDetail] = useState<Row | null>(null);
   const tab = linkedTab?.split("/")[0] ?? baseTab;
   function setTab(next: string) {
@@ -359,7 +339,17 @@ function App() {
   }
   const [goalRequest, setGoalRequest] = useState<{profile: string; choice: GoalChoice} | null>(null);
   const [detailParent,setDetailParent]=useState<Row|null>(null);
-  const [selectedElements,setSelectedElements]=useState<string[]>([]);
+  const [{category:savedCategory}, saveCategory] = useViewFilters(app.selected + "." + tab + ".category", {category:"development"});
+  const category = inventoryCategories.some(([id]) => id === savedCategory) &&
+    (savedCategory !== "non_inventory" || inventoryDeveloper) ? savedCategory : "development";
+  const setCategory = (category:string) => saveCategory({category});
+  const scope = app.selected + "." + tab + (tab === "inventory" ? "." + category : "");
+  const [{search, sort, selectedElements, subtype, rarity:rarityFilter}, updateList] =
+    useViewFilters(scope, {search:"", sort:"game", selectedElements:[] as string[], subtype:"", rarity:""});
+  const setSearch = (search:string) => updateList({search});
+  const setSort = (sort:string) => updateList({sort});
+  const setSelectedElements = (selectedElements:string[]) => updateList({selectedElements});
+  const setInventoryFilter = (key:"subtype"|"rarity", value:string) => updateList({[key]:value});
   const [favoritesByProfile,setFavoritesByProfile] = useState<Record<string,number[]>>(()=>savedFavorites(localStorage.getItem("vo.characters.favorites")));
   const favorites = favoritesByProfile[app.selected] ?? [];
   const toggleFavorite = (id:number) => setFavoritesByProfile(all=>{
@@ -429,28 +419,8 @@ function App() {
     };
   }, [catalogTick]);
   useEffect(() => {
-    localStorage.setItem("vo.inventory.sort", sort);
     localStorage.setItem("vo.inventory.view", inventoryView);
-    localStorage.setItem(
-      "vo.inventory.filters",
-      JSON.stringify(inventoryFilters),
-    );
-  }, [sort, inventoryView, inventoryFilters]);
-  useEffect(() => {
-    if (tab === "inventory") {
-      localStorage.setItem("vo.inventory.search", search);
-      localStorage.setItem("vo.inventory.category", category);
-    }
-  }, [search, category, tab]);
-  const subtype =
-    tab === "inventory" ? (inventoryFilters[category]?.subtype ?? "") : "";
-  const rarityFilter =
-    tab === "inventory" ? (inventoryFilters[category]?.rarity ?? "") : "";
-  const setInventoryFilter = (key: "subtype" | "rarity", value: string) =>
-    setInventoryFilters((all) => ({
-      ...all,
-      [category]: { ...all[category], [key]: value },
-    }));
+  }, [inventoryView]);
   useEffect(() => {
     setDetail(null);
     setDetailParent(null);
@@ -547,6 +517,7 @@ function App() {
             {[
               ["profile", "◈", tr("Профиль")],
               ["planner", "◎", tr("Планировщик")],
+              ["calculator", "∑", tr("Калькулятор")],
               ["dungeons", "▣", tr("Подземелья")],
               ["guides", "▤", tr("Гайды")],
               ["map", "⌖", tr("Интерактивная карта")],
@@ -555,12 +526,11 @@ function App() {
                 key={id}
                 className={tab === id ? "nav active" : "nav"}
                 onClick={() => {
-                  if (id === "guides" || id === "map") {
+                  if (id === "guides" || id === "map" || id === "calculator") {
                     window.location.hash = id;
                     return;
                   }
                   setTab(id);
-                  setSearch("");
                 }}
               >
                 <span>{icon}</span>
@@ -569,7 +539,7 @@ function App() {
             ))}
             <details className="settings-nav" open={settingsOpen} onToggle={e=>setSettingsOpen(e.currentTarget.open)}>
               <summary className={`nav settings-toggle${["history","captures","backups","maintenance","catalog"].includes(tab)?" active":""}`}><span>⚙</span>{tr("Настройки")}</summary>
-              <div className="settings-subnav">{[["history","↔",tr("История изменений")],["captures","◷",tr("Захваты и снимки")],["backups","⇩",tr("Резервные копии")],["maintenance","◴",tr("Хранение данных")],["catalog","⌘",tr("Справочник")]].map(([id,icon,title])=><button key={id} className={tab===id?"nav active":"nav"} onClick={()=>{setTab(id);setSearch("");}}><span>{icon}</span>{title}</button>)}</div>
+              <div className="settings-subnav">{[["history","↔",tr("История изменений")],["captures","◷",tr("Захваты и снимки")],["backups","⇩",tr("Резервные копии")],["maintenance","◴",tr("Хранение данных")],["catalog","⌘",tr("Справочник")]].map(([id,icon,title])=><button key={id} className={tab===id?"nav active":"nav"} onClick={()=>{setTab(id);}}><span>{icon}</span>{title}</button>)}</div>
             </details>
           </nav>
           <select className="language-picker" aria-label={language === "en" ? "Interface language" : "Язык интерфейса"}
@@ -643,6 +613,7 @@ function App() {
                     achievements: tr("Достижения"),
                     wishes: tr("Молитвы"),
                     planner: tr("Планировщик"),
+                    calculator: tr("Калькулятор характеристик"),
                     dungeons: tr("Подземелья"),
                     guides: tr("Гайды"),
                     map: tr("Интерактивная карта"),
@@ -686,7 +657,7 @@ function App() {
               <DungeonsView key={profile?.profile_id} profile={profile} data={data} catalog={catalog}
                 openPlanner={() => { setTab("planner"); window.scrollTo(0, 0); }} />
             ) : tab === "guides" ? (
-              <GuidesView catalog={catalog} selectedId={linkedTab?.split("/")[1]} catalogError={catalogError} />
+              <GuidesView profile={app.selected} catalog={catalog} selectedId={linkedTab?.split("/")[1]} catalogError={catalogError} />
             ) : tab === "map" ? (
               <WorldMapView key={profile?.profile_id} profile={profile} data={data} catalog={catalog}
                 openPlanner={() => { setTab("planner"); window.scrollTo(0, 0); }} />
@@ -807,10 +778,7 @@ function App() {
                               <button
                                 className="text-button"
                                 onClick={() =>
-                                  setInventoryFilters((all) => ({
-                                    ...all,
-                                    [category]: {},
-                                  }))
+                                  updateList({subtype:"",rarity:""})
                                 }
                               >{tr("Сбросить фильтры")}</button>
                             )}
@@ -1040,7 +1008,6 @@ function App() {
                     openCharacter={(guid)=>{const row=roster.find(r=>r.entity_key===guid);if(row)setDetail(row);}}
                     navigate={section=>{
                       setTab(section);
-                      setSearch("");
                       window.scrollTo(0, 0);
                     }}
                     avatarName={(id) => name({ avatar_id: id })}
@@ -1058,6 +1025,7 @@ function App() {
                   />
                 )}
                 {tab === "wishes" && <Wishes key={app.selected} profile={app.selected} tick={app.tick} catalog={catalog} />}
+                {tab === "calculator" && <Calculator key={app.selected} data={data} catalog={catalog} />}
                 {tab === "planner" && <Planner key={app.selected} profile={app.selected} tick={app.tick} data={data} catalog={catalog}
                   requestedGoal={goalRequest && goalRequest.profile===app.selected ? goalRequest.choice : undefined}
                   onRequestHandled={()=>setGoalRequest(null)}
@@ -1508,13 +1476,19 @@ function Achievements({
   data: ProfileData;
   catalog: Catalog;
 }) {
-  const [search, setSearch] = useState(""),
-    [status, setStatus] = useState("all"),
-    [category, setCategory] = useState("all"),
-    [limit, setLimit] = useState(80);
+  const [{search, status, category, tag}, update] = useViewFilters(data.profile_id + ".achievements",
+    {search:"", status:"all", category:"all", tag:"all"});
+  const [limit, setLimit] = useState(80);
   const all = data.collections.achievements ?? [];
+  const labels: Record<string,string> = {
+    hidden:tr("Скрыто"), archon:tr("Задания Архонтов"), world:tr("Задания мира"),
+    commission:tr("Поручения"), story:tr("Задания легенд"),
+  };
   const grouped = useMemo(
-    () => achievementGroups(all, catalog.achievements),
+    () => achievementGroups(all, catalog.achievements).map(g => {
+      const {kinds, quests} = achievementTags(g.levels, language);
+      return {...g, kinds: kinds as string[], quests: quests as string[]};
+    }),
     [all, catalog.achievements],
   );
   const categories = [
@@ -1523,14 +1497,16 @@ function Achievements({
     ).entries(),
   ];
   const rows = grouped.filter((g) =>
-    achievementMatches(g, catalog.achievements, status, category, search),
+    (tag === "all" || g.kinds.includes(tag)) &&
+    achievementMatches(g, catalog.achievements, status, category, search,
+      [...g.quests, ...g.kinds.map((k:string)=>labels[k])].join(" ")),
   );
   const claimed = all.filter(
     (r) =>
       !catalog.achievements[r.entity_key]?.excluded &&
       r.values.status_code === 3,
   ).length;
-  useEffect(() => setLimit(80), [search, status, category]);
+  useEffect(() => setLimit(80), [search, status, category, tag]);
   const stageStatus = (row?: Row) =>
     !row
       ? tr("Нет данных")
@@ -1546,12 +1522,12 @@ function Achievements({
           aria-label={tr("Поиск достижений")}
           placeholder={tr("Название, описание или ID…")}
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => update({search:e.target.value})}
         />
         <select
           aria-label={tr("Статус достижения")}
           value={status}
-          onChange={(e) => setStatus(e.target.value)}
+          onChange={(e) => update({status:e.target.value})}
         >
           <option value="all">{tr("Все статусы")}</option>
           <option value="unearned">{tr("Не получены")}</option>
@@ -1561,7 +1537,7 @@ function Achievements({
         <select
           aria-label={tr("Категория достижений")}
           value={category}
-          onChange={(e) => setCategory(e.target.value)}
+          onChange={(e) => update({category:e.target.value})}
         >
           <option value="all">{tr("Все категории")}</option>
           {categories.map(([id, meta]) => (
@@ -1569,6 +1545,11 @@ function Achievements({
               {meta.category ?? tr("Без категории")}
             </option>
           ))}
+        </select>
+        <select aria-label={tr("Тег достижения")} value={tag}
+          onChange={e => update({tag:e.target.value})}>
+          <option value="all">{tr("Все теги")}</option>
+          {Object.entries(labels).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </div>
       <div className="domain-line">{tr("Найдено: ")}{rows.length}{tr(" · Награда получена: ")}{claimed}{" "}
@@ -1608,6 +1589,10 @@ function Achievements({
                     </div>
                   )}
                 </div>
+                {group.kinds.length > 0 && <div className="achievement-tags">
+                  {group.kinds.map((kind:string) => <span className="tag-kind" key={kind}>{labels[kind]}</span>)}
+                  {group.quests.map((name:string) => <span key={name}>{name}</span>)}
+                </div>}
                 <div className="achievement-stages">
                   {group.levels.map((level: any) => (
                     <div key={level.id} className="achievement-stage">
@@ -2021,6 +2006,21 @@ function CaptureAutomation() {
     </section>
   );
 }
+// WebView2 handles browser accelerators natively. Suppress remaining editing
+// shortcuts and Ctrl+wheel only while the shared page is over the game.
+window.addEventListener("keydown", event => {
+  if (!document.documentElement.classList.contains("game-overlay")) return;
+  if (event.ctrlKey && event.shiftKey && !event.altKey && event.code === "KeyO") return;
+  const shiftCommand = event.shiftKey && event.key.length > 1 && event.key !== "Shift";
+  if (event.ctrlKey || event.altKey || event.metaKey || shiftCommand || /^F\d{1,2}$/.test(event.key)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
+window.addEventListener("wheel", event => {
+  if (event.ctrlKey && document.documentElement.classList.contains("game-overlay")) event.preventDefault();
+}, {capture:true, passive:false});
+
 document.documentElement.lang = language;
 void loadGameLanguage().catch(console.error).finally(() => {
   createRoot(document.getElementById("root")!).render(<App />);

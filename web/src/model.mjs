@@ -90,6 +90,15 @@ export function describeOperation(o, name) {
     next = o.values ?? {},
     v = next.item_id || next.avatar_id ? next : old;
   const title = v.item_id || v.avatar_id ? name(v) : o.entity_key;
+  const before = old.friendship, after = next.friendship;
+  if (Number.isInteger(before?.level) && Number.isInteger(after?.level)) {
+    if (before.level !== after.level)
+      return tr("{0} · уровень дружбы {1} → {2}", title, before.level, after.level);
+    if (Number.isInteger(before.exp) && Number.isInteger(after.exp) && before.exp !== after.exp) {
+      const delta = after.exp - before.exp;
+      return tr("{0} · опыт дружбы {1} ({2} → {3})", title, delta > 0 ? `+${delta}` : delta, before.exp, after.exp);
+    }
+  }
   if (old.fight_props && next.fight_props) {
     const changed = Object.keys(next.fight_props).filter(
       (id) => old.fight_props[id] !== next.fight_props[id],

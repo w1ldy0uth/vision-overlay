@@ -29,7 +29,9 @@ use windows_sys::Win32::{
     UI::{
         Controls::MARGINS,
         HiDpi::GetDpiForWindow,
-        Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON},
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_F1, VK_F24, VK_LBUTTON, VK_MENU, VK_SHIFT,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -204,7 +206,7 @@ impl Frame {
                 hInstance: module,
                 lpszClassName: name.as_ptr(),
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
+                hIcon: crate::windows::app_icon(),
                 hbrBackground: GetStockObject(BLACK_BRUSH),
                 ..Default::default()
             };
@@ -241,6 +243,14 @@ impl Drop for Frame {
 }
 
 fn set_page_mode(webview: &ICoreWebView2, overlay: bool) -> windows::core::Result<()> {
+    unsafe {
+        let settings = webview.Settings()?;
+        settings.SetAreDefaultContextMenusEnabled(!overlay)?;
+        settings.SetIsZoomControlEnabled(!overlay)?;
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings3>() {
+            settings.SetAreBrowserAcceleratorKeysEnabled(!overlay)?;
+        }
+    }
     let script = wide(if overlay {
         "document.documentElement.classList.add('game-overlay')"
     } else {
@@ -253,6 +263,13 @@ fn external_link(uri: &str, initiated: bool) {
     if initiated && (uri.starts_with("https://") || uri.starts_with("http://")) {
         let _ = open(uri);
     }
+}
+
+fn block_shortcut(overlay: bool, key: u32, ctrl: bool, alt: bool, shift: bool) -> bool {
+    if !overlay || (key == u32::from(b'O') && ctrl && shift && !alt) {
+        return false;
+    }
+    ctrl || alt || (u32::from(VK_F1)..=u32::from(VK_F24)).contains(&key)
 }
 
 fn configure_webview(
@@ -398,6 +415,29 @@ impl AppWindow {
         };
         let mode = Rc::new(Cell::new(false));
         let hud = Rc::new(HudState::default());
+        let active = mode.clone();
+        let shortcuts = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                unsafe {
+                    let mut key = 0;
+                    args.VirtualKey(&mut key)?;
+                    let down = |v: u16| GetKeyState(i32::from(v)) < 0;
+                    if block_shortcut(
+                        active.get(),
+                        key,
+                        down(VK_CONTROL),
+                        down(VK_MENU),
+                        down(VK_SHIFT),
+                    ) {
+                        args.SetHandled(true)?;
+                    }
+                }
+            }
+            Ok(())
+        }));
+        unsafe {
+            controller.add_AcceleratorKeyPressed(&shortcuts, &mut 0)?;
+        }
         configure_webview(&webview, url, mode.clone(), hud.clone())?;
         Ok(Self {
             desktop,
@@ -409,6 +449,10 @@ impl AppWindow {
             game: None,
             _apartment: apartment,
         })
+    }
+
+    pub fn english(&self) -> bool {
+        self.hud.english()
     }
 
     pub fn show_desktop(&mut self) {
@@ -562,4 +606,33 @@ impl Drop for AppWindow {
             let _ = self.controller.Close();
         }
     }
+}
+
+#[test]
+fn overlay_suppresses_accelerators_without_affecting_desktop_or_text() {
+    for k in *b"PRV+" {
+        assert!(block_shortcut(true, k.into(), true, false, true));
+        assert!(!block_shortcut(false, k.into(), true, false, true));
+    }
+    assert!(block_shortcut(true, VK_F1.into(), false, false, false));
+    assert!(block_shortcut(true, b'P'.into(), false, true, false));
+    assert!(!block_shortcut(true, b'O'.into(), true, false, true));
+    assert!(!block_shortcut(true, b'P'.into(), false, false, true));
+}
+
+#[test]
+#[ignore = "requires a Windows desktop and the WebView2 runtime"]
+fn webview_accelerators_follow_page_mode() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = AppWindow::new("about:blank", dir.path())?;
+    let settings = unsafe { app.webview.Settings()? }.cast::<ICoreWebView2Settings3>()?;
+    for overlay in [false, true, false] {
+        set_page_mode(&app.webview, overlay)?;
+        let mut enabled = false.into();
+        unsafe {
+            settings.AreBrowserAcceleratorKeysEnabled(&mut enabled)?;
+        }
+        assert_eq!(enabled.as_bool(), !overlay);
+    }
+    Ok(())
 }

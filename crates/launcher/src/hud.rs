@@ -19,7 +19,11 @@ const ICON_BYTES: usize = (ICON_SIZE * ICON_SIZE * 4) as usize;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 enum Message {
-    ResourceHud { rows: Vec<MessageRow> },
+    ResourceHud {
+        rows: Vec<MessageRow>,
+        #[serde(default)]
+        language: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -41,6 +45,7 @@ struct Row {
 pub struct HudState {
     rows: RefCell<Vec<Row>>,
     changed: Cell<bool>,
+    english: Cell<bool>,
 }
 
 impl HudState {
@@ -48,9 +53,10 @@ impl HudState {
         if json.len() > 32 * 1024 {
             return;
         }
-        let Ok(Message::ResourceHud { rows }) = serde_json::from_str(json) else {
+        let Ok(Message::ResourceHud { rows, language }) = serde_json::from_str(json) else {
             return;
         };
+        self.english.set(language.as_deref() == Some("en"));
         if rows.len() > MAX_ROWS || rows.iter().any(|row| row.count.len() > 96) {
             return;
         }
@@ -99,6 +105,10 @@ pub struct HudWindow {
 }
 
 impl HudWindow {
+    pub fn english(&self) -> bool {
+        self.state.english.get()
+    }
+
     pub fn new(state: Rc<HudState>) -> Result<Self> {
         let class_name = wide("VisionOverlayResourceHud");
         let hwnd = unsafe {

@@ -1,21 +1,28 @@
 //! Initial protocol observations. Property meanings are retained as numeric keys.
 use anyhow::{Result, ensure};
-use auto_artifactarium::r#gen::protos::{AvatarDataNotify, AvatarInfo};
+use auto_artifactarium::{
+    AVATAR_DATA_NOTIFY_73,
+    r#gen::protos::{AvatarDataNotify, AvatarDataNotify73, AvatarInfo},
+};
 use protobuf::Message;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
-pub fn parse(body: &[u8]) -> Result<Vec<Value>> {
+pub fn parse(command: u16, body: &[u8]) -> Result<Vec<Value>> {
     ensure!(
         body.len() <= 2 * 1024 * 1024,
         "Character research command exceeds size limit"
     );
-    let packet = AvatarDataNotify::parse_from_bytes(body)?;
+    let avatars = if command == AVATAR_DATA_NOTIFY_73 {
+        AvatarDataNotify73::parse_from_bytes(body)?.avatar_list
+    } else {
+        AvatarDataNotify::parse_from_bytes(body)?.avatar_list
+    };
     ensure!(
-        !packet.avatar_list.is_empty() && packet.avatar_list.len() <= 1024,
+        !avatars.is_empty() && avatars.len() <= 1024,
         "Character list is empty or exceeds research limit"
     );
-    normalize(packet.avatar_list)
+    normalize(avatars)
 }
 
 /// Verified incoming 3231: exactly one AvatarInfo at field 4.
@@ -81,6 +88,24 @@ fn normalize(avatars: Vec<AvatarInfo>) -> Result<Vec<Value>> {
 /// Research-only extraction of the team map at AvatarDataNotify field5 (upstream field14 is outdated).
 /// Empty saved teams are records and must not be dropped.
 pub fn parse_teams(body: &[u8], profiles: &[Value]) -> Result<Value> {
+    parse_teams_72(body, profiles, 5)
+}
+
+pub fn parse_teams_72(body: &[u8], profiles: &[Value], map_field: u32) -> Result<Value> {
+    parse_team_map(body, profiles, map_field, 12, 2)
+}
+
+pub fn parse_teams_73(body: &[u8], profiles: &[Value], map_field: u32) -> Result<Value> {
+    parse_team_map(body, profiles, map_field, 2, 15)
+}
+
+fn parse_team_map(
+    body: &[u8],
+    profiles: &[Value],
+    map_field: u32,
+    member_field: u32,
+    name_field: u32,
+) -> Result<Value> {
     use protobuf::CodedInputStream;
     ensure!(
         body.len() <= 2 * 1024 * 1024,
@@ -93,7 +118,7 @@ pub fn parse_teams(body: &[u8], profiles: &[Value]) -> Result<Value> {
     while let Some(tag) = input.read_raw_tag_or_eof()? {
         fields += 1;
         ensure!(fields <= 8192, "Too many team snapshot fields");
-        if tag >> 3 == 5 {
+        if tag >> 3 == map_field {
             ensure!(tag & 7 == 2, "Invalid team map wire type");
             let bytes = input.read_bytes()?;
             let (id, bytes) = crate::profile_protocol::entry(&bytes)?;
@@ -109,22 +134,22 @@ pub fn parse_teams(body: &[u8], profiles: &[Value]) -> Result<Value> {
             while let Some(tag) = team_input.read_raw_tag_or_eof()? {
                 team_fields += 1;
                 ensure!(team_fields <= 128, "Too many team fields");
-                if tag == 98 {
+                if tag == (member_field << 3 | 2) {
                     let packed = team_input.read_bytes()?;
                     let mut packed = CodedInputStream::from_bytes(&packed);
                     while !packed.eof()? {
                         ensure!(avatar_guid_list.len() < 16, "Too many members");
                         avatar_guid_list.push(packed.read_uint64()?);
                     }
-                } else if tag == 96 {
+                } else if tag == member_field << 3 {
                     ensure!(avatar_guid_list.len() < 16, "Too many members");
                     avatar_guid_list.push(team_input.read_uint64()?);
-                } else if tag == 18 {
+                } else if tag == (name_field << 3 | 2) {
                     ensure!(!name_seen, "Duplicate team name");
                     name_seen = true;
                     name = team_input.read_string()?;
                     ensure!(name.len() <= 4096, "Team name too long");
-                } else if matches!(tag >> 3, 2 | 12) {
+                } else if [member_field, name_field].contains(&(tag >> 3)) {
                     anyhow::bail!("Invalid team field wire type");
                 } else {
                     protobuf::rt::skip_field_for_tag(tag, &mut team_input)?;
@@ -323,7 +348,7 @@ mod tests {
         avatar.special_fields.clear();
         avatar.special_fields.mut_unknown_fields().add_varint(9, 1);
         packet.avatar_list.push(avatar);
-        let profiles = parse(&packet.write_to_bytes().unwrap()).unwrap();
+        let profiles = parse(20143, &packet.write_to_bytes().unwrap()).unwrap();
         assert_eq!(profiles.len(), 2);
         assert_eq!(profiles[0]["trial_info_present"], true);
         assert_eq!(profiles[1]["trial_info_present"], false);
@@ -339,7 +364,7 @@ mod tests {
         avatar.proud_skill_extra_level_map.insert(1, 3);
         avatar.fight_prop_map.insert(2000, 12345.5);
         packet.avatar_list.push(avatar);
-        let profiles = parse(&packet.write_to_bytes().unwrap()).unwrap();
+        let profiles = parse(20143, &packet.write_to_bytes().unwrap()).unwrap();
         assert_eq!(profiles[0]["guid"], u64::MAX.to_string());
         assert_eq!(profiles[0]["equip_guids"][0], (u64::MAX - 1).to_string());
         assert!(profiles[0]["props"].as_object().unwrap().is_empty());
@@ -348,15 +373,20 @@ mod tests {
     }
     #[test]
     fn rejects_empty_malformed_and_duplicate_guid_but_allows_same_id_different_guids() {
-        assert!(parse(&[]).is_err());
-        assert!(parse(&[50, 255]).is_err());
+        assert!(parse(20143, &[]).is_err());
+        assert!(parse(20143, &[50, 255]).is_err());
         let mut packet = AvatarDataNotify::new();
         let mut avatar = auto_artifactarium::r#gen::protos::AvatarInfo::new();
         avatar.avatar_id = 10000127;
         avatar.guid = 1;
         packet.avatar_list = vec![avatar.clone(), avatar];
-        assert!(parse(&packet.write_to_bytes().unwrap()).is_err());
+        assert!(parse(20143, &packet.write_to_bytes().unwrap()).is_err());
         packet.avatar_list[1].guid = 2;
-        assert_eq!(parse(&packet.write_to_bytes().unwrap()).unwrap().len(), 2);
+        assert_eq!(
+            parse(20143, &packet.write_to_bytes().unwrap())
+                .unwrap()
+                .len(),
+            2
+        );
     }
 }

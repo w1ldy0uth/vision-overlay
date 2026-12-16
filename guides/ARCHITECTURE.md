@@ -1,28 +1,25 @@
-# Архитектура и ограничения
+[English](ARCHITECTURE.md) · [Русский](ARCHITECTURE.ru.md)
 
-VisionOverlay.exe запускает сервер и открывает веб-клиент в WebView2. То же окно переключается между обычным десктопным видом и полупрозрачным видом поверх игры. Состояние страницы сохраняется в обоих режимах. Оверлей работает как отдельное окно Windows. app-server содержит
-HTML/CSS/JS, loopback API/SSE, каталог, резервные копии и диагностику. app-store
-реализует SQLite, последовательное применение событий и расчёты.
+# Architecture and limitations
 
-capture-probe работает отдельно с повышенными правами, используя Windows pktmon
-и модифицированный auto-artifactarium. Наблюдатель отслеживает GenshinImpact.exe
-и запускает/останавливает захват. Собственный драйвер не устанавливается.
-Интерфейс и сервер запускаются без повышения прав.
+`VisionOverlay.exe` starts the local server and opens the web client in WebView2. Switching between the desktop and translucent in-game views preserves the current page. The overlay uses a separate Windows window.
 
-События сохраняются в журнал, затем принимаются в БД. При перезапуске сервера
-захват продолжает запись, доставка возобновляется после запуска. Снимки задают
-подтверждённое состояние, live-события обновляют его; разрывы обозначаются явно.
-Профили разделены по UID и серверу. Общие dispatch/PEM-файлы декодера — публичные
-upstream-данные, а сессионные данные и авторизация аккаунта остаются локальными.
+- `app-server` embeds the HTML, CSS and JavaScript. It serves the loopback API and server-sent events (SSE), and manages the catalog, backups and diagnostics.
+- `app-store` manages SQLite, applies events in order and runs calculations.
+- `capture-probe` runs separately with elevated privileges and uses Windows PktMon and a patched copy of auto-artifactarium. A watcher monitors `GenshinImpact.exe` and starts or stops capture. No custom driver is installed. The interface and server run without elevation.
 
-## Ограничения беты
+## Data flow
 
-- Windows x64, глобальный GenshinImpact.exe; другие ОС/клиенты не проверены.
-- Отдельный формат стартового пакета поддерживает только хеш-проверенную сборку игры.
-- Для полного состояния нужен стартовый снимок; один подбор его не заменяет.
-- Временные боевые эффекты не учитываются в постоянных характеристиках.
-- История молитв зависит от доступной API-истории и действующего доступа в кеше.
-- Реконструкция сабстатов не прошла отдельную живую проверку.
-- ККИ, другие ОС и установщик не входят.
-- Проверка на чистой Windows отложена; бинарники и PowerShell-скрипты не подписаны.
-- Перенос/удаление требуют явного удаления старой задачи Windows по инструкции.
+The collector writes events to a journal before the database ingests them. Capture continues recording during a server restart. Delivery resumes when the server is available again. Snapshots establish confirmed state, live events update it and the interface flags gaps. Each profile is identified by UID and server.
+
+Shared dispatch and PEM files are public upstream material. Session data and account authorization stay local.
+
+## Limitations
+
+- Windows x64 and the global `GenshinImpact.exe` client are supported. Other platforms and clients have not been tested.
+- Decoding the initial packet requires a game build verified by hash. A full account state needs a login snapshot. An isolated pickup cannot establish it.
+- Permanent stats exclude temporary combat effects.
+- Wish history depends on the records still available through the API and valid access in the game cache.
+- Genius Invokation TCG is outside the current scope.
+- Executables and PowerShell scripts are unsigned. The overlay works best in borderless or windowed mode.
+- Before moving or removing a portable installation, remove its old scheduled task as described in the [portable guide](../packaging/README.md). The installer manages its own task.

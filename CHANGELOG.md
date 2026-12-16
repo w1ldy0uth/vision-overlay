@@ -1,63 +1,70 @@
-# Изменения
+[English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md)
+
+# Changelog
+
+## 1.0.0
+
+- Updated capture and the game catalog for Genshin Impact 7.3. Added guides for Anastasya and Danica.
+- Added a character build calculator with editable weapons, artifact sets and substats, talent levels, constellations, permanent bonuses and Traveler progression. Save builds per profile and compare them with your current equipment.
+- Added planner preset deletion, temporary filter and sort persistence, and achievement tags.
+- Added capture notifications and an application icon. Disabled browser shortcuts in the overlay to prevent accidental printing or refreshing.
+- Published documentation in English and Russian. Both the Windows installer and the portable ZIP include both languages.
 
 ## 0.2.0-beta.2
 
-- Добавлен установщик Windows x64 с отдельным каталогом данных в LocalAppData.
-- Добавлены перенос из portable и обновление через GitHub Releases из меню трея.
-- Оверлей открывает веб-интерфейс по Ctrl+Shift+O. До пяти ресурсов планировщика можно отслеживать прямо поверх игры.
+- Added a Windows x64 installer with separate user data in LocalAppData.
+- Added migration from portable and updates from GitHub Releases through the tray menu.
+- Press Ctrl+Shift+O to open the full interface over the game. Track up to five planner resources in the game view.
 
 ## 0.1.6-beta.1 — 2026-11-30
 
-Последний релиз серии `beta.1`. Следующие релизы будут сосредоточены на реализации игрового оверлея.
+The last release in the `beta.1` series. Subsequent work focused on the in-game overlay.
 
-- Добавлены 123 гайда по персонажам на русском и английском. Гайд открывается из карточки персонажа, а список гайдов можно фильтровать по стихиям.
-- Расписания Витой Бездны, Театра Воображариум и Натиска обновляются без установки новой версии. При недоступности источника приложение использует последние проверенные данные.
-- Планировщик поддерживает цели для ещё не полученных персонажей и оружия. Таблицы распределения ресурсов можно сортировать по столбцам.
-- Доставка событий может восстановиться с нового снимка в рамках того же захвата после отклонения обновления.
+- Added 123 English and Russian character guides accessible from character details, with an element filter.
+- Spiral Abyss, Imaginarium Theater and Stygian Onslaught schedules now update independently of the app. If the source is unavailable, the last verified data stays available.
+- Added planner goals for unowned characters and weapons, and sortable resource allocation columns.
+- Delivery can recover from a rejected update using a new snapshot within the same capture.
 
 ## 0.1.5-beta.1 — 2026-11-25
 
-- Добавлена английская локализация веб-клиента и игровых текстов. Язык выбирается в боковой панели.
-- В интерактивной карте доступны отдельные локации, подземные ярусы, фильтр по материалам активного пресета и отметки исследования отдельных точек.
-- Планировщик поддерживает именованные пресеты. Гарантированный крафт использует остаток после покрытия прямой потребности и добавляет свою стоимость к общему расходу моры.
-- В разделе подземелий показаны сегодняшние награды и материалы подземелий наказания с учётом целей активного пресета.
-- Добавлены страницы текущих циклов Витой Бездны, Театра Воображариум и Натиска, а также заготовка раздела гайдов по персонажам.
-- Обновлены компоновка профиля, навигация и отображение иконок инвентаря.
+- Added English UI and game text. Select a language in the sidebar.
+- Added separate map regions, underground layers, a material filter for the active preset and per-marker exploration status.
+- Added named planner presets. Guaranteed crafting uses the surplus left after direct needs and adds crafting costs to total Mora.
+- Domains now show today's rewards and Trounce Domain materials for the active preset.
+- Added current Spiral Abyss, Imaginarium Theater and Stygian Onslaught cycle pages and a first draft of the guides section.
+- Updated the profile layout, navigation and inventory icons.
 
 ## 0.1.4-beta.1 — 2026-11-22
 
-- Планировщик получил выбор цели по карточкам с поиском и фильтрами, настройку уровня с учётом возвышений и группировку ресурсов. Из карточек персонажей и оружия можно открыть связанную цель.
-- Цель на экипированное оружие пересчитывается при смене оружия. Материалы для одного экземпляра резервируются один раз.
-- В компактной шапке отображаются первородная смола и время восстановления, прогресс Витой Бездны, Театра Воображариум и Натиска. В подсказках доступны ключи эха за сезон и лучший рекорд Натиска.
+- Added a searchable, filterable goal picker, ascension-aware level targets and grouped resources. Character and weapon details link to related goals.
+- Equipped weapon goals recalculate when equipment changes. Materials are reserved once per weapon instance.
+- The compact header shows Original Resin, recovery time and progress in all three endgame modes. Tooltips show seasonal Keys of Echoes and the best Onslaught time.
 
 ## 0.1.2-beta.1 — 2026-11-18
 
-- Добавлена обработка кадров IEEE 802.11 в обоих путях захвата и счётчики форматов кадров. Снимок и live-обновления проверены по Wi-Fi на Windows 11. Проверка PktMon/ETW на Windows 10 остаётся открытой.
-- Доставка повторяет временный конфликт привязки профиля и сохраняет журнал при несовпадении контрольной суммы обработанных событий. Возобновление доставки после перезапуска той же сборки проверено при открытой игре.
+- Added IEEE 802.11 frame handling and format counters to both capture paths. Verified snapshots and live updates over Wi-Fi on Windows 11. Windows 10 ETW verification was still pending.
+- Delivery retries temporary profile binding conflicts and preserves the journal on processed-event checksum mismatches. Tested recovery after restarting the same server build with the game open.
 
 ## 0.1.1-beta.1 — 2026-11-16
 
-- Экспериментальный PktMon/ETW backend для Windows 10; автоматический выбор по доступным функциям API.
-- Предварительная проверка окружения, явный выбор backend для диагностики и понятные ошибки совместимости.
-- Ограниченные очереди и буферы ETW, учёт потерь, фильтрация игрового UDP до raw-записи и штатное освобождение захвата.
-- ETW не останавливает чужой PktMon и не очищает глобальные фильтры; при занятом PktMon или неизвестных/непустых фильтрах запуск отклоняется.
-- Импорт молитв использует сохранённый путь к игре с резервным поиском через лог; сетевая недоступность API диагностируется отдельно, без вывода авторизации.
-- Новые тесты выбора backend, очередей, фильтрации и CI-проверки; тестовые данные исключены из публикации.
+- Added an experimental Windows 10 PktMon/ETW backend with automatic capability detection, environment checks, explicit diagnostic selection and compatibility errors.
+- Bounded ETW queues and buffers, counted losses, filtered game UDP before raw recording and added graceful shutdown.
+- ETW leaves existing PktMon sessions and global filters alone. Busy sessions or unknown or nonempty filter lists prevent startup.
+- Wish imports use the saved game path and fall back to the game log. API connectivity errors are reported separately without disclosing credentials.
+- Added backend, queue and filtering tests and CI checks. Excluded test data from publication.
 
-ETW проверен принудительно на Windows 11 с тестовым UDP и сохранённым ETL.
-Живой прогон игры на Windows 10 ещё не подтверждён. EXE/PowerShell не подписаны.
+Tested forced ETW mode on Windows 11 with synthetic UDP and a saved ETL. Live Windows 10 validation was pending. Executables and PowerShell scripts were unsigned.
 
 ## 0.1.0-beta.1 — 2026-11-16
 
-Первый публичный prerelease Windows x64 с локальным веб-интерфейсом.
+First public Windows x64 prerelease with a local web interface.
 
-- Автозахват, ручное управление, live-инвентарь, несколько профилей и серверов.
-- Персонажи, экипировка, постоянные характеристики, таланты/созвездия и стихии Путешественника.
-- Профиль, отряды, достижения, история молитв, pity и событийные гарантии.
-- Планировщик, распределение материалов и гарантированный крафт.
-- SQLite, резервные копии, управление хранением и диагностический ZIP.
-- Portable launcher, полный справочник, свой Python и общий gi.json; настройка только пути игры.
-- Сборка из чистого клона, CI, публичные инструкции, атрибуция и лицензии.
+- Automatic and manual capture, live inventory and multiple accounts and servers.
+- Characters, gear, permanent stats, talents, constellations and Traveler elements.
+- Profiles, parties, achievements, Wish history, pity and event guarantees.
+- Planner, material allocation and guaranteed crafting.
+- SQLite storage, backups, retention controls and diagnostic ZIP exports.
+- Portable launcher, full catalog, embedded Python and shared `gi.json`. Setup only requires the game path.
+- Clean-clone builds, CI, public instructions, attribution and licenses.
 
-Чистая Windows пока не проверена. EXE/PowerShell не подписаны. Игровой оверлей
-и установщик ещё не входят. После патчей игры может требоваться обновление декодера.
+Clean Windows testing was pending. Executables and scripts were unsigned. The installer and in-game overlay were still in development. Game patches could require a decoder update.

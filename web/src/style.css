@@ -1814,3 +1814,20 @@ h1 { font-weight: 650; letter-spacing: -0.4px; }
 .planner-progress dt { color: var(--muted); }
 .planner-progress dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .planner-talent-progress { margin-top: 10px; }
+
+.planner-presets .danger { color: #ffa8a8; border-color: #835157; }
+.planner-presets .danger:hover { background: #422b31; }
+.achievements-panel .toolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, .85fr) minmax(0, 1fr) minmax(0, .65fr);
+}
+.achievements-panel .toolbar > :is(input, select) { min-width: 0; max-width: none; width: 100%; }
+@media (max-width: 1250px) {
+  .achievements-panel .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .achievements-panel .toolbar { grid-template-columns: 1fr; }
+}
+.achievement-tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0 2px; }
+.achievement-tags span { border-radius: 6px; padding: 3px 8px; background: #22343b; color: #cee0e6; font-size: .8rem; }
+.achievement-tags .tag-kind { background: #1a3e39; color: #99e4cc; }

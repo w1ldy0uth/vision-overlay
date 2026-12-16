@@ -1,4 +1,6 @@
-Vision Overlay — приложение для Windows x64.
+[English](README.md) · [Русский](README.ru.md)
+
+# Vision Overlay — приложение для Windows x64.
 
 Откройте Vision Overlay из меню «Пуск». Для игрового оверлея выберите
 режим «Без рамки» в настройках графики Genshin Impact. Ctrl+Shift+O

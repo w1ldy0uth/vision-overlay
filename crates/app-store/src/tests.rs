@@ -68,6 +68,20 @@ async fn verified_material_baseline_removes_old_stocks_without_promoting_other_c
 }
 
 #[test]
+fn store_73_only_promotes_nonempty_verified_materials() {
+    let mut projection = legacy::Projection::default();
+    let mut v = json!({"synthetic":false,"command_id":28546,"completeness":"unverified","material_completeness":"full","material_coverage":"player_store_notify_7_3","recognized_item_count":1,"materials":[{"guid":"42","item_id":101278,"count":53}],"items":[]});
+    let actions = projection.apply("inventory_snapshot", &v).unwrap();
+    assert!(actions.iter().any(|a|matches!(a,core::Action::Snapshot{collection,scope,..} if collection=="material_stacks" && scope=="full")));
+    v["command_id"] = json!(21789);
+    assert!(projection.apply("inventory_snapshot", &v).is_err());
+    v["command_id"] = json!(28546);
+    v["materials"] = json!([]);
+    v["recognized_item_count"] = json!(0);
+    assert!(projection.apply("inventory_snapshot", &v).is_err());
+}
+
+#[test]
 fn fight_property_deltas_preserve_unmentioned_stats_and_reject_wrong_history_atomically() {
     let mut p = legacy::Projection::default();
     p.apply("character_snapshot",&json!({"profiles":[{"guid":"42","avatar_id":10000137,"fight_props":{"2000":3700.0,"2001":464.0,"2002":211.0,"40":0.2}}]})).unwrap();

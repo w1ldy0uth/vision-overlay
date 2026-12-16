@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useViewFilters } from "./useViewFilters";
+import { type ReactNode } from "react";
 import { tr, uiLocale } from "./i18n.mjs";
 import { sortPlannerResources } from "./planner-resources.mjs";
 import { MAX_TRACKED_RESOURCES } from "./resource-hud";
@@ -28,7 +29,8 @@ function quantity(row: ResourceRow, column: Exclude<Column, "name">) {
   return row[column] ?? (column === "crafted" || column === "craftInput" ? 0 : null);
 }
 
-export function PlannerResourceTable({ rows, summary = false, name, item, tracked, toggleTracked }: {
+export function PlannerResourceTable({ filterKey, rows, summary = false, name, item, tracked, toggleTracked }: {
+  filterKey: string;
   rows: ResourceRow[];
   summary?: boolean;
   name: (id: number) => string;
@@ -36,8 +38,10 @@ export function PlannerResourceTable({ rows, summary = false, name, item, tracke
   tracked: ReadonlySet<number>;
   toggleTracked: (id: number) => void;
 }) {
-  const [sort, setSort] = useState<{ column: Column; descending: boolean } | null>(null);
+  const [saved, updateSort] = useViewFilters(filterKey, {column:"", descending:false as boolean});
   const columns = summary ? summaryColumns : goalColumns;
+  const column = columns.find(([id]) => id === saved.column)?.[0];
+  const sort = column ? {column, descending:saved.descending} : null;
   const sorted = sort ? sortPlannerResources(rows, row => sort.column === "name"
     ? name(row.id) : quantity(row, sort.column), sort.descending, uiLocale) : rows;
 
@@ -45,9 +49,9 @@ export function PlannerResourceTable({ rows, summary = false, name, item, tracke
     <thead><tr><th scope="col" aria-label={tr("Отслеживание в оверлее")} className="planner-track-cell" />{columns.map(([column, label]) => {
       const active = sort?.column === column;
       return <th key={column} scope="col" aria-sort={active ? (sort.descending ? "descending" : "ascending") : undefined}>
-        <button type="button" className="planner-resource-sort" onClick={() => setSort(previous => ({
-          column, descending: previous?.column === column && !previous.descending,
-        }))}>
+        <button type="button" className="planner-resource-sort" onClick={() => updateSort({
+          column, descending: sort?.column === column && !sort.descending,
+        })}>
           {tr(label)} <span aria-hidden="true">{active ? (sort.descending ? "↓" : "↑") : "↕"}</span>
         </button>
       </th>;

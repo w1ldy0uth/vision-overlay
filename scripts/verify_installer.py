@@ -28,6 +28,11 @@ def verify(setup, output, previous):
             check=True, timeout=180, env=env, cwd=output,
         )
         assert launcher.is_file() and not (program / "portable.json").exists()
+        if path == setup:
+            instructions = Path(__file__).resolve().parents[1] / "packaging/installer"
+            for filename in ("README.md", "README.ru.md"):
+                assert (program / filename).read_bytes() == (instructions / filename).read_bytes()
+            assert (program / "README.txt").read_bytes() == (program / "README.md").read_bytes()
         return json.loads((program / "installed.json").read_text(encoding="utf-8-sig"))
 
     def check_runtime(data):

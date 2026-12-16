@@ -1,3 +1,5 @@
+[English](README.md) · [Русский](README.ru.md)
+
 # auto-artifactarium
 
 a library to parse network packets from a certain turn based anime game!

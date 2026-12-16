@@ -1,11 +1,20 @@
-//! Verified protocol 7.2: player-property baseline 7193/6, updates 22660/8;
-//! friendship baseline AvatarDataNotify, updates 7234/15. Quantities are absolute.
+//! Player-property snapshots and absolute updates for the supported protocols.
+//! Friendship baseline AvatarDataNotify, absolute updates 7234/15 or 25893/12 (7.3).
 use crate::profile_protocol::{entry, nested};
 use anyhow::{Result, ensure};
 use auto_artifactarium::r#gen::protos::{AvatarFetterInfo, PropValue};
 use protobuf::Message;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
+
+pub const PLAYER_DATA_73: u16 = 28404;
+const PLAYER_PROP_73: u16 = 6427;
+const FRIENDSHIP_73: u16 = 25893;
+pub const FIGHT_73: u16 = 2799;
+pub const TALENT_73: u16 = 25938;
+pub const PROGRESS_73: u16 = 7476;
+pub const EQUIP_73: u16 = 29234;
+const RESIN_CHANGE_73: u16 = 6662;
 
 #[derive(Default)]
 pub struct State {
@@ -32,8 +41,7 @@ fn resin_observation(count: u32, next: Option<u32>, command: u16) -> (&'static s
     )
 }
 
-// Observed on 7.2: count in field 11, next recovery as Unix seconds in field 12.
-fn resin_notify(body: &[u8]) -> Option<(u32, Option<u32>)> {
+fn resin_notify(body: &[u8], count_field: u32, recovery_field: u32) -> Option<(u32, Option<u32>)> {
     use protobuf::CodedInputStream;
     if body.is_empty() || body.len() > 64 {
         return None;
@@ -41,10 +49,14 @@ fn resin_notify(body: &[u8]) -> Option<(u32, Option<u32>)> {
     let mut input = CodedInputStream::from_bytes(body);
     let (mut count, mut next) = (None, None);
     while let Some(tag) = input.read_raw_tag_or_eof().ok()? {
-        match tag {
-            88 if count.is_none() => count = Some(input.read_uint32().ok()?),
-            96 if next.is_none() => next = Some(input.read_uint32().ok()?),
-            88 | 96 => return None,
+        match tag >> 3 {
+            field if field == count_field && tag & 7 == 0 && count.is_none() => {
+                count = Some(input.read_uint32().ok()?);
+            }
+            field if field == recovery_field && tag & 7 == 0 && next.is_none() => {
+                next = Some(input.read_uint32().ok()?);
+            }
+            field if field == count_field || field == recovery_field => return None,
             _ => protobuf::rt::skip_field_for_tag(tag, &mut input).ok()?,
         }
     }
@@ -87,6 +99,18 @@ mod fight_tests {
         let mut state = State::default();
         state.snapshot(&[json!({"guid":"18446744073709551615","avatar_id":10000137,"equip_guids":[],"fight_props":{"2000":3700.0,"2001":464.0,"2002":211.0,"40":0.2},"props":{}})]);
         state
+    }
+    #[test]
+    fn fight_73_is_gated_and_idempotent() {
+        let mut s = state();
+        let mut body = packet(u64::MAX, &[(2001, Some(1890.25))]);
+        body[0] = 10 << 3;
+        body[11] = (12 << 3) | 2;
+        assert!(s.apply(true, FIGHT_73, &body).unwrap().is_empty());
+        assert!(s.apply_player_73(6762, &body).unwrap().is_empty());
+        let change = s.apply_player_73(FIGHT_73, &body).unwrap();
+        assert_eq!(change[0].1["current"]["2001"], 1890.25);
+        assert!(s.apply_player_73(FIGHT_73, &body).unwrap().is_empty());
     }
     #[test]
     fn partial_totals_merge_exact_values_clear_zero_and_preserve_unmentioned_stats() {
@@ -158,6 +182,32 @@ mod fight_tests {
 }
 
 impl State {
+    pub fn apply_player_73(
+        &mut self,
+        command: u16,
+        body: &[u8],
+    ) -> Result<Vec<(&'static str, Value)>> {
+        if !Self::is_player_73(command) {
+            return Ok(Vec::new());
+        }
+        self.apply_verified(command, body)
+    }
+
+    fn is_player_73(command: u16) -> bool {
+        matches!(
+            command,
+            PLAYER_DATA_73
+                | PLAYER_PROP_73
+                | FRIENDSHIP_73
+                | RESIN_CHANGE_73
+                | FIGHT_73
+                | EQUIP_73
+                | TALENT_73
+                | PROGRESS_73
+                | crate::traveler::DEPOT_73
+        )
+    }
+
     pub fn reset(&mut self) {
         self.equipment.reset();
         let equipment = std::mem::take(&mut self.equipment);
@@ -212,10 +262,22 @@ impl State {
         command: u16,
         body: &[u8],
     ) -> Result<Vec<(&'static str, Value)>> {
-        if incoming && command == 24057 {
+        if !incoming || Self::is_player_73(command) {
+            return Ok(Vec::new());
+        }
+        self.apply_verified(command, body)
+    }
+
+    fn apply_verified(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        if matches!(command, 24057 | RESIN_CHANGE_73) {
             // ResinChangeNotify is independent of the player-property map.
             // A schema mismatch here must not pause unrelated inventory tracking.
-            let Some((count, next)) = resin_notify(body) else {
+            let (count_field, recovery_field) = if command == RESIN_CHANGE_73 {
+                (5, 6)
+            } else {
+                (11, 12)
+            };
+            let Some((count, next)) = resin_notify(body, count_field, recovery_field) else {
                 return Ok(Vec::new());
             };
             let before = self.resin.replace((count, next));
@@ -225,20 +287,19 @@ impl State {
                 Ok(Vec::new())
             };
         }
-        if !incoming
-            || !matches!(
-                command,
-                7193 | 22660 | 7234 | 561 | 22610 | 3231 | 3996 | 5724 | 6762 | 25666
-            )
+        if !matches!(
+            command,
+            7193 | 22660 | 7234 | 561 | 22610 | 3231 | 3996 | 5724 | 6762 | 25666
+        ) && !Self::is_player_73(command)
         {
             return Ok(Vec::new());
         }
-        if command == 25666 {
-            let guid = crate::traveler::guid(body)?;
+        if matches!(command, 25666 | crate::traveler::DEPOT_73) {
+            let guid = crate::traveler::guid(body, command)?;
             let Some(previous) = self.traveler_active.get(&guid) else {
                 return Ok(vec![]);
             };
-            let (_, current) = crate::traveler::parse(body)?;
+            let (_, current) = crate::traveler::parse(body, command)?;
             let avatar = self.constellations[&guid]["avatar_id"].clone();
             ensure!(
                 crate::traveler::depot_for(
@@ -262,8 +323,8 @@ impl State {
                 json!({"guid":guid,"avatar_id":avatar,"previous":previous,"current":current,"command_id":command}),
             )]);
         }
-        if command == 6762 {
-            let (guid, updates) = crate::profile_protocol::fight_properties(body)?;
+        if matches!(command, 6762 | FIGHT_73) {
+            let (guid, updates) = crate::profile_protocol::fight_properties(body, command)?;
             let Some(profile) = self.fight_props.get_mut(&guid.to_string()) else {
                 return Ok(vec![]);
             };
@@ -293,11 +354,11 @@ impl State {
             }
             return Ok(vec![(
                 "fight_properties_changed",
-                json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"command_id":6762,"previous":before,"current":after}),
+                json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"command_id":command,"previous":before,"current":after}),
             )]);
         }
-        if command == 5724 {
-            return self.equipment.apply(body);
+        if matches!(command, 5724 | EQUIP_73) {
+            return self.equipment.apply(command, body);
         }
         if command == 3996 {
             let (guid, depot, talent) = crate::profile_protocol::constellation_activation(body)?;
@@ -411,16 +472,21 @@ impl State {
                 json!({"guid":guid,"avatar_id":profile["avatar_id"],"profile":profile,"command_id":command}),
             )]);
         }
-        if command == 22610 {
-            return self.apply_talent(body);
+        if matches!(command, 22610 | TALENT_73) {
+            return self.apply_talent(command, body);
         }
-        if command == 561 {
-            return self.apply_character(body);
+        if matches!(command, 561 | PROGRESS_73) {
+            return self.apply_character(command, body);
         }
+        let baseline = matches!(command, 7193 | PLAYER_DATA_73);
+        let update = matches!(command, 22660 | PLAYER_PROP_73);
         let map_field = match command {
             7193 => 6,
-            22660 => 8,
-            _ => 15,
+            PLAYER_DATA_73 => 2,
+            22660 | PLAYER_PROP_73 => 8,
+            7234 => 15,
+            FRIENDSHIP_73 => 12,
+            _ => return Ok(Vec::new()),
         };
         let fields = nested(body)?;
         let mut seen = HashSet::new();
@@ -431,7 +497,16 @@ impl State {
         for (_, bytes) in fields.into_iter().filter(|(field, _)| *field == map_field) {
             let (key, value) = entry(&bytes)?;
             ensure!(seen.insert(key), "Duplicate profile map key");
-            if command != 7234 && matches!(key, 10015 | 10016) {
+            if matches!(command, 7234 | FRIENDSHIP_73) {
+                if self.friends.contains_key(&key.to_string()) {
+                    let info = AvatarFetterInfo::parse_from_bytes(&value)?;
+                    ensure!(
+                        (1..=10).contains(&info.exp_level),
+                        "Invalid friendship level"
+                    );
+                    friends.push((key.to_string(), info));
+                }
+            } else if matches!(key, 10015 | 10016) {
                 let prop = PropValue::parse_from_bytes(&value)?;
                 ensure!(
                     prop.type_ == key as u32
@@ -441,7 +516,7 @@ impl State {
                 );
                 let id = if key == 10015 { 201 } else { 202 };
                 let count = prop.ival();
-                let delta = if command == 22660 {
+                let delta = if update {
                     self.currencies
                         .get(&id)
                         .map(|old| {
@@ -454,7 +529,7 @@ impl State {
                     None
                 };
                 currencies.push((id, count, delta));
-            } else if command != 7234 && key == 10020 {
+            } else if key == 10020 {
                 if let Ok(prop) = PropValue::parse_from_bytes(&value)
                     && prop.type_ == 10020
                     && !prop.has_fval()
@@ -466,7 +541,7 @@ impl State {
                     };
                     resin_count = u32::try_from(count).ok().filter(|count| *count <= 2000);
                 }
-            } else if command != 7234 && matches!(key, 10013 | 10014) {
+            } else if matches!(key, 10013 | 10014) {
                 let prop = PropValue::parse_from_bytes(&value)?;
                 let number = if prop.has_ival() {
                     prop.ival()
@@ -482,21 +557,14 @@ impl State {
                     "Invalid Adventure Rank property"
                 );
                 adventure_props.insert(key, number as u32);
-            } else if command == 7234 && self.friends.contains_key(&key.to_string()) {
-                let info = AvatarFetterInfo::parse_from_bytes(&value)?;
-                ensure!(
-                    (1..=10).contains(&info.exp_level),
-                    "Invalid friendship level"
-                );
-                friends.push((key.to_string(), info));
             }
         }
-        let next_adventure = if command == 7193 {
+        let next_adventure = if baseline {
             adventure_props
                 .get(&10013)
                 .zip(adventure_props.get(&10014))
                 .map(|(rank, exp)| json!({"rank":rank,"exp":exp}))
-        } else if command == 22660 && !adventure_props.is_empty() {
+        } else if update && !adventure_props.is_empty() {
             self.adventure.as_ref().map(|old| {
                 let mut next = old.clone();
                 if let Some(rank) = adventure_props.get(&10013) {
@@ -514,7 +582,7 @@ impl State {
             None
         };
         if let (Some(old), Some(next)) = (&self.adventure, &next_adventure)
-            && command == 22660
+            && update
         {
             ensure!(
                 next["rank"].as_u64() >= old["rank"].as_u64(),
@@ -530,17 +598,17 @@ impl State {
                 .and_then(|(_, next)| next);
             self.resin = Some((count, next));
         }
-        if command == 7193 {
+        if baseline {
             self.resin_baseline = true;
         }
         if self.resin_baseline
-            && (command == 7193 || previous_resin != self.resin)
+            && (baseline || previous_resin != self.resin)
             && let Some((count, next)) = self.resin
         {
             events.push(resin_observation(count, next, command));
         }
         for (id, count, delta) in currencies {
-            if command == 7193 {
+            if baseline {
                 self.currencies.insert(id, count);
                 events.push((
                     "currency_snapshot",
@@ -553,7 +621,7 @@ impl State {
                 events.push(("currency_changed",json!({"item_id":id,"previous_count":previous,"count":count,"delta":delta,"command_id":command})));
             }
         }
-        if command == 7193 {
+        if baseline {
             self.adventure = next_adventure;
             if let Some(current) = &self.adventure {
                 events.push((
@@ -594,8 +662,26 @@ impl State {
         }
         Ok(events)
     }
-    fn apply_talent(&mut self, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
-        let (guid, skill, previous, level) = crate::profile_protocol::talent_change(body)?;
+    fn apply_talent(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        let crate::profile_protocol::TalentChange {
+            guid,
+            skill,
+            previous,
+            level,
+            depot,
+        } = crate::profile_protocol::talent_change(command, body)?;
+        if let Some(depot) = depot {
+            let Some(active) = self.constellations.get(&guid.to_string()) else {
+                return Ok(vec![]);
+            };
+            if active["skill_depot_id"] != depot {
+                return Ok(vec![]);
+            }
+            ensure!(
+                level > previous && level <= 10,
+                "Invalid base talent advancement"
+            );
+        }
         let Some(profile) = self.talents.get_mut(&guid.to_string()) else {
             return Ok(Vec::new());
         };
@@ -616,16 +702,16 @@ impl State {
             active["skill_levels"] = profile["skill_levels"].clone();
             return Ok(vec![(
                 "traveler_element_changed",
-                json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"previous":before,"current":active,"command_id":22610}),
+                json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"previous":before,"current":active,"command_id":command}),
             )]);
         }
         Ok(vec![(
             "talent_changed",
-            json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"skill_id":skill,"previous_level":previous,"level":level,"command_id":22610}),
+            json!({"guid":guid.to_string(),"avatar_id":profile["avatar_id"],"skill_id":skill,"previous_level":previous,"level":level,"command_id":command}),
         )])
     }
-    fn apply_character(&mut self, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
-        let (guid, props) = crate::profile_protocol::character_properties(body)?;
+    fn apply_character(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        let (guid, props) = crate::profile_protocol::character_properties(command, body)?;
         let Some(old) = self.characters.get_mut(&guid.to_string()) else {
             return Ok(Vec::new());
         };
@@ -654,7 +740,7 @@ impl State {
         *old = next.clone();
         Ok(vec![(
             "character_progress_changed",
-            json!({"guid":guid.to_string(),"avatar_id":next["avatar_id"],"previous":previous,"current":next,"exp_delta":exp_delta,"command_id":561}),
+            json!({"guid":guid.to_string(),"avatar_id":next["avatar_id"],"previous":previous,"current":next,"exp_delta":exp_delta,"command_id":command}),
         )])
     }
 }
@@ -689,16 +775,22 @@ mod tests {
         envelope(field, &[(10016, prop.write_to_bytes().unwrap())])
     }
     fn friend(level: u32, exp: u32) -> Vec<u8> {
+        friend_at(15, level, exp)
+    }
+    fn friend_at(field: u32, level: u32, exp: u32) -> Vec<u8> {
         let mut info = AvatarFetterInfo::new();
         info.exp_level = level;
         info.exp_number = exp;
-        envelope(15, &[(u64::MAX, info.write_to_bytes().unwrap())])
+        envelope(field, &[(u64::MAX, info.write_to_bytes().unwrap())])
     }
     fn progress(guid: u64, props: &[(u32, u64)]) -> Vec<u8> {
+        progress_at(5, 3, guid, props)
+    }
+    fn progress_at(avatar: u32, map: u32, guid: u64, props: &[(u32, u64)]) -> Vec<u8> {
         let mut bytes = Vec::new();
         {
             let mut out = CodedOutputStream::vec(&mut bytes);
-            out.write_uint64(5, guid).unwrap();
+            out.write_uint64(avatar, guid).unwrap();
             for (key, value) in props {
                 let mut entry = Vec::new();
                 {
@@ -709,7 +801,7 @@ mod tests {
                     }
                     map.flush().unwrap();
                 }
-                out.write_bytes(3, &entry).unwrap();
+                out.write_bytes(map, &entry).unwrap();
             }
             out.flush().unwrap();
         }
@@ -751,6 +843,47 @@ mod tests {
         prop.val = count;
         prop.set_ival(count);
         envelope(field, &[(10015, prop.write_to_bytes().unwrap())])
+    }
+
+    #[test]
+    fn protocol_73_wallet_uses_new_envelopes_and_preserves_resin_recovery() {
+        let mut state = State::default();
+        let mut timer = Vec::new();
+        {
+            let mut out = CodedOutputStream::vec(&mut timer);
+            out.write_uint32(5, 19).unwrap();
+            out.write_uint32(6, 1_797_447_450).unwrap();
+            out.flush().unwrap();
+        }
+        assert!(
+            state
+                .apply_player_73(RESIN_CHANGE_73, &timer)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            state
+                .apply_player_73(7193, &gems(6, 99))
+                .unwrap()
+                .is_empty()
+        );
+        let mut baseline = gems(2, 42);
+        baseline.extend(mora(2, 7_130_553));
+        assert!(
+            state
+                .apply(true, PLAYER_DATA_73, &baseline)
+                .unwrap()
+                .is_empty()
+        );
+        let wallet = state.apply_player_73(PLAYER_DATA_73, &baseline).unwrap();
+        assert_eq!(wallet.len(), 3);
+        assert_eq!(wallet[0].1["count"], 19);
+        assert_eq!(wallet[0].1["next_recovery_unix_s"], 1_797_447_450);
+        assert_eq!(wallet[1].1["count"], 42);
+        assert_eq!(wallet[2].1["count"], 7_130_553);
+        let update = state.apply_player_73(PLAYER_PROP_73, &gems(8, 43)).unwrap();
+        assert_eq!(update[0].0, "currency_changed");
+        assert_eq!(update[0].1["delta"], 1);
     }
     fn talent(guid: u64, skill: u32, old: u32, new: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -1143,6 +1276,61 @@ mod tests {
         assert_eq!(state.currencies[&201], i64::MAX);
     }
     #[test]
+    fn live_upgrades_73_require_a_known_character_and_active_depot() {
+        let mut s = State::default();
+        let change = |id: u32| {
+            let mut bytes = vec![];
+            {
+                let mut out = CodedOutputStream::vec(&mut bytes);
+                out.write_uint32(3, 5).unwrap();
+                out.write_uint64(9, u64::MAX).unwrap();
+                out.write_uint32(11, 4).unwrap();
+                out.write_uint32(12, id).unwrap();
+                out.write_uint32(14, 10522).unwrap();
+                out.flush().unwrap();
+            }
+            bytes
+        };
+        let talent = change(5201);
+        let levels = progress_at(6, 1, 42, &[(1001, 426700), (4001, 88)]);
+        assert!(s.apply_player_73(TALENT_73, &talent).unwrap().is_empty());
+        assert!(s.apply_player_73(PROGRESS_73, &levels).unwrap().is_empty());
+        s.snapshot(&[
+            json!({"guid":u64::MAX.to_string(),"avatar_id":10000052,"skill_depot_id":5201,"skill_levels":{"10522":4}}),
+            json!({"guid":"42","avatar_id":10000093,"props":{"4001":{"ival":"84"},"1001":{"ival":"29475"},"1002":{"ival":"6"}}})
+        ]);
+        assert!(s.apply(true, TALENT_73, &talent).unwrap().is_empty());
+        assert!(s.apply(true, PROGRESS_73, &levels).unwrap().is_empty());
+        assert!(
+            s.apply_player_73(TALENT_73, &change(9301))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            s.apply_player_73(TALENT_73, &talent[..talent.len() - 1])
+                .is_err()
+        );
+        let events = s.apply_player_73(TALENT_73, &talent).unwrap();
+        assert_eq!(events[0].0, "talent_changed");
+        assert_eq!(events[0].1["previous_level"], 4);
+        assert_eq!(events[0].1["level"], 5);
+        assert_eq!(events[0].1["command_id"], TALENT_73);
+        assert!(s.apply_player_73(TALENT_73, &talent).unwrap().is_empty());
+        assert!(s.apply_player_73(28366, &talent).unwrap().is_empty());
+        let events = s.apply_player_73(PROGRESS_73, &levels).unwrap();
+        assert_eq!(events[0].0, "character_progress_changed");
+        assert_eq!(events[0].1["previous"]["level"], 84);
+        assert_eq!(events[0].1["current"]["level"], 88);
+        assert_eq!(events[0].1["current"]["exp"], 426700);
+        assert_eq!(events[0].1["current"]["ascension"], 6);
+        assert!(s.apply_player_73(PROGRESS_73, &levels).unwrap().is_empty());
+        assert!(
+            s.apply_player_73(PROGRESS_73, &progress_at(6, 1, 42, &[(1001, 0), (1001, 1)]))
+                .is_err()
+        );
+        assert_eq!(s.characters["42"]["exp"], 426700);
+    }
+    #[test]
     fn talent_updates_only_known_nontrial_baselines_and_deduplicates_notifications() {
         let mut state = State::default();
         let bytes = talent(42, 10715, 5, 6);
@@ -1339,6 +1527,41 @@ mod tests {
         let duplicate = envelope(8, &[(10016, bytes.clone()), (10016, bytes)]);
         assert!(state.apply(true, 22660, &duplicate).is_err());
         assert_eq!(state.currencies.get(&202), Some(&100));
+    }
+    #[test]
+    fn friendship_73_two_domain_rewards_use_absolute_exp_and_ignore_duplicates() {
+        let mut state = State::default();
+        let first = friend_at(12, 7, 1635);
+        assert!(state.apply_player_73(25893, &first).unwrap().is_empty());
+        state.snapshot(&[json!({"guid":u64::MAX.to_string(),"avatar_id":10000035,"friendship":{"level":7,"exp":1595}})]);
+        assert!(state.apply(true, 25893, &first).unwrap().is_empty());
+        assert!(
+            state
+                .apply_player_73(7234, &friend(7, 1635))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            state
+                .apply_player_73(25893, &friend(7, 1635))
+                .unwrap()
+                .is_empty()
+        );
+        for exp in [1635, 1675] {
+            let body = friend_at(12, 7, exp);
+            let events = state.apply_player_73(25893, &body).unwrap();
+            assert_eq!(events.len(), 1);
+            let (kind, change) = &events[0];
+            assert_eq!(*kind, "friendship_changed");
+            assert_eq!(change["avatar_id"], 10000035);
+            assert_eq!(change["previous"]["exp"], exp - 40);
+            assert_eq!(change["current"]["exp"], exp);
+            assert_eq!(change["exp_delta"], 40);
+            assert!(state.apply_player_73(25893, &body).unwrap().is_empty());
+        }
+        let level = state.apply_player_73(25893, &friend_at(12, 8, 5)).unwrap();
+        assert!(level[0].1["exp_delta"].is_null());
+        assert_eq!(level[0].1["current"]["level"], 8);
     }
     #[test]
     fn friendship_gain_level_transition_duplicates_unknown_guid_and_missing_baseline() {

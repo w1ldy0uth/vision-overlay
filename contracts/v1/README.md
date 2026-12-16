@@ -1,3 +1,5 @@
+[English](README.md) · [Русский](README.ru.md)
+
 # Collector contract v1
 
 This directory defines the next application contract; current probe JSONL v1 is

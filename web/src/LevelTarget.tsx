@@ -2,7 +2,7 @@ import { tr } from "./i18n.mjs";
 import { levelTargets, targetIndex } from "./goal-targets.mjs";
 
 type Target = { level: number; ascension: number };
-const checkpoints = [20, 40, 50, 60, 70, 80, 90];
+const checkpoints = [20, 40, 50, 60, 70, 80, 90, 95, 100];
 
 function label(target: Target) {
   const plus = target.ascension === checkpoints.indexOf(target.level) + 1 && checkpoints.includes(target.level) && target.level < 90;

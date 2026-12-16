@@ -167,6 +167,9 @@ async fn validate_database(path: &Path, version: i64) -> Result<()> {
         expected_schema
             .retain(|(_, name, _)| !matches!(name.as_str(), "wish_live" | "wish_live_api_match"));
     }
+    if version < 10 {
+        expected_schema.retain(|(_, name, _)| name != "character_builds");
+    }
     if version < 9 {
         expected_schema.retain(|(_, name, _)| {
             !matches!(name.as_str(), "planner_presets" | "planner_preset_goals")

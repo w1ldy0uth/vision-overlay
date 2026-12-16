@@ -123,6 +123,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v1/profiles/{id}/inventory/totals",get(material_totals))
         .route("/api/v1/profiles/{id}/characters",get(characters))
         .route("/api/v1/profiles/{id}/events",get(history))
+        .route("/api/v1/profiles/{id}/builds",get(planner::builds).post(planner::save_build).layer(DefaultBodyLimit::max(16384)))
         .route("/api/v1/profiles/{id}/planner-presets",get(planner::presets).post(planner::save_preset).layer(DefaultBodyLimit::max(4096)))
         .route("/api/v1/profiles/{id}/goals",get(planner::list).post(planner::save).layer(DefaultBodyLimit::max(16384)))
         .route("/api/v1/profiles/{id}/wishes/sync",post(wishes::sync).layer(DefaultBodyLimit::max(1024)))

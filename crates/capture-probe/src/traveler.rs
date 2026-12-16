@@ -17,13 +17,16 @@ pub fn depot_for(avatar: u64, depot: u32) -> bool {
         _ => false,
     }
 }
-pub fn guid(body: &[u8]) -> Result<String> {
+pub const DEPOT_73: u16 = 21759;
+
+pub fn guid(body: &[u8], command: u16) -> Result<String> {
+    let field = if command == DEPOT_73 { 13 } else { 14 };
     ensure!(body.len() <= 65536, "Depot message too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut value = None;
     while let Some(tag) = input.read_raw_tag_or_eof()? {
-        if tag >> 3 == 14 {
-            ensure!(tag == 112 && value.is_none(), "Invalid depot GUID field");
+        if tag >> 3 == field {
+            ensure!(tag & 7 == 0 && value.is_none(), "Invalid depot GUID field");
             value = Some(input.read_uint64()?);
         } else {
             protobuf::rt::skip_field_for_tag(tag, &mut input)?;
@@ -56,7 +59,12 @@ fn pair(bytes: &[u8]) -> Result<(u32, u32)> {
         v.unwrap_or(0),
     ))
 }
-pub fn parse(body: &[u8]) -> Result<(String, Value)> {
+pub fn parse(body: &[u8], command: u16) -> Result<(String, Value)> {
+    let [avatar, depot_id, levels, bonus, ids] = match command {
+        25666 => [14, 7, 2, 5, 13],
+        DEPOT_73 => [13, 6, 1, 4, 11],
+        _ => anyhow::bail!("Unknown Traveler layout"),
+    };
     ensure!(body.len() <= 65536, "Depot message too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut guid = None;
@@ -70,23 +78,27 @@ pub fn parse(body: &[u8]) -> Result<(String, Value)> {
         fields += 1;
         ensure!(fields <= 512, "Too many depot fields");
         match tag {
-            112 => {
+            t if t == avatar << 3 => {
                 ensure!(guid.is_none(), "Duplicate depot GUID");
                 guid = Some(input.read_uint64()?);
             }
-            56 => {
+            t if t == depot_id << 3 => {
                 ensure!(depot.is_none(), "Duplicate depot ID");
                 depot = Some(input.read_uint32()?);
             }
-            18 | 42 => {
+            t if t & 7 == 2 && [levels, bonus].contains(&(t >> 3)) => {
                 let (id, level) = pair(&input.read_bytes()?)?;
-                let map = if tag == 18 { &mut skills } else { &mut extra };
+                let map = if tag >> 3 == levels {
+                    &mut skills
+                } else {
+                    &mut extra
+                };
                 ensure!(
                     map.len() < 64 && map.insert(id, level).is_none(),
                     "Duplicate/oversized depot map"
                 );
                 ensure!(
-                    if tag == 18 {
+                    if tag >> 3 == levels {
                         (1..=10).contains(&level)
                     } else {
                         level <= 10
@@ -94,7 +106,7 @@ pub fn parse(body: &[u8]) -> Result<(String, Value)> {
                     "Invalid depot skill level"
                 );
             }
-            106 => {
+            t if t == (ids << 3 | 2) => {
                 ensure!(!talent_seen, "Duplicate packed talents");
                 talent_seen = true;
                 let bytes = input.read_bytes()?;
@@ -104,13 +116,13 @@ pub fn parse(body: &[u8]) -> Result<(String, Value)> {
                     talents.push(packed.read_uint32()?);
                 }
             }
-            104 => {
+            t if t == ids << 3 => {
                 ensure!(talents.len() < 6, "Too many depot talents");
                 talents.push(input.read_uint32()?);
             }
             _ => {
                 ensure!(
-                    !matches!(tag >> 3, 2 | 5 | 7 | 13 | 14),
+                    ![avatar, depot_id, levels, bonus, ids].contains(&(tag >> 3)),
                     "Invalid depot wire type"
                 );
                 protobuf::rt::skip_field_for_tag(tag, &mut input)?;
@@ -154,7 +166,7 @@ mod tests {
     fn switch_talent_constellation_duplicate_and_reset_do_not_mix_sets() {
         use protobuf::CodedOutputStream;
         let messages = fixtures();
-        let (_, cryo) = parse(&messages[1]).unwrap();
+        let (_, cryo) = parse(&messages[1], 25666).unwrap();
         let mut profile = cryo.clone();
         profile["guid"] = json!("42");
         profile["avatar_id"] = json!(10000005);
@@ -201,6 +213,21 @@ mod tests {
         assert!(state.apply(true, 3996, &activation).unwrap().is_empty());
     }
     #[test]
+    fn depot_73_keeps_packed_constellations_and_bonus_levels() {
+        let body = [
+            104, 42, 48, 248, 3, 10, 5, 8, 211, 78, 16, 4, 34, 5, 8, 227, 5, 16, 3, 90, 6, 71, 72,
+            73, 74, 75, 76,
+        ];
+        let (key, v) = parse(&body, DEPOT_73).unwrap();
+        assert_eq!(key, "42");
+        assert_eq!(guid(&body, DEPOT_73).unwrap(), key);
+        assert_eq!(v["skill_depot_id"], 504);
+        assert_eq!(v["skill_levels"]["10067"], 4);
+        assert_eq!(v["extra_skill_levels"]["739"], 3);
+        assert_eq!(v["talent_ids"], json!([71, 72, 73, 74, 75, 76]));
+        assert!(parse(&body, 25666).is_err());
+    }
+    #[test]
     fn observed_anemo_and_cryo_fields_decode_full_sets() {
         let body = [
             vec![18, 6, 8, 191, 145, 6, 16, 4],
@@ -211,15 +238,15 @@ mod tests {
             vec![112, 129, 232, 130, 128, 135, 180, 230, 177, 42],
         ]
         .concat();
-        let (guid, v) = parse(&body).unwrap();
+        let (guid, v) = parse(&body, 25666).unwrap();
         assert_eq!(v["skill_depot_id"], 504);
         assert_eq!(v["skill_levels"]["10067"], 4);
         assert_eq!(v["talent_ids"].as_array().unwrap().len(), 6);
         assert!(!guid.is_empty());
         let mut bad = body.clone();
         bad.extend([56, 249, 3]);
-        assert!(parse(&bad).is_err());
-        assert!(parse(&body[..body.len() - 1]).is_err());
+        assert!(parse(&bad, 25666).is_err());
+        assert!(parse(&body[..body.len() - 1], 25666).is_err());
         assert!(depot_for(10000007, 705));
         assert!(!depot_for(10000007, 505));
     }

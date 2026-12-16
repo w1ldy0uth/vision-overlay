@@ -7,7 +7,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use auto_artifactarium::{ConnectionPacket, GamePacket, GameSniffer, matches_item_packet};
+use auto_artifactarium::{
+    AVATAR_DATA_NOTIFY_73, ConnectionPacket, GamePacket, GameSniffer, LOGIN_RESPONSE_73,
+    PLAYER_STORE_NOTIFY_73, matches_item_packet,
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clap::Parser;
 use serde::Serialize;
@@ -429,7 +432,7 @@ async fn capture(
     output.emit(
         "source_config",
         json!({"mode": if args.pcapng.is_some() {"pcapng"} else if replay {"replay"} else {"live"},
-        "decoder_revision": "7dafbf0af0bfece23e46382dd3f991d39a5436ac", "decoder_protocol": "7.2",
+        "decoder_revision": "7dafbf0af0bfece23e46382dd3f991d39a5436ac", "decoder_protocol": "auto", "supported_protocols": ["7.2","7.3"],
         "raw_payloads_saved": args.raw_requested(), "queue_capacity": args.queue_capacity,
         "recording_limit_bytes": args.record_max_mib * 1024 * 1024,
         "recording_mode":if args.record_ring.is_some(){"ring"}else if args.record.is_some(){"single"}else{"none"},
@@ -504,6 +507,7 @@ async fn capture(
     let mut achievement_state = achievement_state::State::default();
     let mut avatar_guids = std::collections::HashSet::new();
     let mut tracking_health = tracking_health::Health::default();
+    let mut protocol_73 = false;
     let mut material_observations = 0usize;
     let mut material_commands_scanned = 0usize;
     let mut changed_material_observations = 0usize;
@@ -670,7 +674,7 @@ async fn capture(
                             "observations":material_observations,"differing_from_snapshot":changed_material_observations,
                             "observation_limit":1000,"limit_reached":material_observations>=1000,"inventory_modified":false}))?;
                     }
-                    if args.track_materials { output.emit("material_state", material_state.report())?; }
+                    if args.track_materials { output.emit("material_state", material_state.report(protocol_73))?; }
                     if telemetry { output.emit("transport_summary", transport.report(now))?; }
                     result?;
                     if source.report()["dropped_queue_full"].as_u64().unwrap_or(0) > 0 {
@@ -726,6 +730,7 @@ async fn capture(
                     Some(GamePacket::Connection(ConnectionPacket::HandshakeRequested)) => {
                         // Upstream resets KCP and the session key itself; preserve its reconnect seed.
                         output.session += 1;
+                        protocol_73 = false;
                         tracking_health.session_reset();
                         material_state.reset(); item_state.reset(); profile_state.reset(); account_state.reset(); achievement_state.reset(); avatar_guids.clear();
                         known_materials.clear();
@@ -733,6 +738,7 @@ async fn capture(
                         output.status("waiting_for_snapshot")?;
                     }
                     Some(GamePacket::Connection(ConnectionPacket::Disconnected)) => {
+                        protocol_73 = false;
                         tracking_health.session_reset();
                         material_state.reset(); item_state.reset(); profile_state.reset(); account_state.reset(); achievement_state.reset(); avatar_guids.clear();
                         known_materials.clear();
@@ -742,15 +748,26 @@ async fn capture(
                     }
                     Some(GamePacket::Commands(commands)) => {
                         for command in commands {
-                            if args.track_materials && !replay && direction.name()=="incoming" && command.command_id==27808
+                            let incoming=direction.name()=="incoming";
+                            let verified_login_73=incoming && command.command_id==LOGIN_RESPONSE_73
+                                && sniffer.verified_login_command()==Some(LOGIN_RESPONSE_73);
+                            if verified_login_73 { protocol_73=true; }
+                            if args.track_materials && (verified_login_73 || incoming && !protocol_73 && !replay && command.command_id==27808)
                                 && let Some(body)=diagnostics::command_body(&command)
                                 && let Some(identity)=player_research::parse(command.command_id,body)?
                                 && identity["uid"].is_string() {
-                                    output.emit("login_identity",json!({"uid":identity["uid"],"source":"verified_login_packet"}))?;
+                                    output.emit("login_identity",json!({"uid":identity["uid"],"source":"verified_login_packet","protocol_version":if protocol_73 {"7.3"} else {"7.2"}}))?;
                                 }
-                            if args.track_materials && !tracking_health.paused() && direction.name()=="incoming" && let Some(body)=diagnostics::command_body(&command) {
-                                match account_state.apply(command.command_id,body) {
-                                    Ok(events)=>for (kind,data) in events {output.change(kind,data,&labels,kind.ends_with("_changed") && (!replay || args.log_replay_events))?;},
+                            if args.track_materials && !tracking_health.paused() && incoming
+                                && (command.command_id != LOGIN_RESPONSE_73 || verified_login_73)
+                                && let Some(body)=diagnostics::command_body(&command) {
+                                let result = if protocol_73 {
+                                    account_state.apply_73(command.command_id,body)
+                                } else {
+                                    account_state.apply(command.command_id,body)
+                                };
+                                match result {
+                                    Ok(events)=>for (kind,data) in events {output.change(kind,data,&labels,kind.ends_with("_changed") && (!replay || args.simulate_realtime || args.log_replay_events))?;},
                                     Err(_)=>{
                                         account_state.reset(); profile_state.reset(); achievement_state.reset(); material_state.reset(); item_state.reset(); tracking_health.invalid_update();
                                         output.emit("account_update_rejected",json!({"command_id":command.command_id,"reason":"invalid_account_envelope"}))?;
@@ -758,7 +775,7 @@ async fn capture(
                                     }
                                 }
                             }
-                            if args.track_materials && !tracking_health.paused() && direction.name()=="incoming" && command.command_id==6373
+                            if !protocol_73 && args.track_materials && !tracking_health.paused() && incoming && command.command_id==6373
                                 && let Some(body)=diagnostics::command_body(&command) {
                                 match wish_state::parse(command.command_id,body) {
                                     Ok(Some(data))=>output.change("wish_completed",data,&labels,!replay || args.log_replay_events)?,
@@ -770,9 +787,11 @@ async fn capture(
                                 && let Some(candidate)=player_research::parse(command.command_id,body)? {output.emit("player_profile_candidate",candidate)?;}
                             if args.research_achievements && direction.name()=="incoming" && command.command_id==4164
                                 && let Some(body)=diagnostics::command_body(&command) {output.emit("achievement_snapshot_candidate",achievement_research::parse(body)?)?;}
-                            if (args.research_avatars || args.track_materials) && direction.name()=="incoming" && command.command_id==20143
+                            if (args.research_avatars || args.track_materials) && incoming
+                                && ((!protocol_73 && command.command_id==20143)
+                                    || (protocol_73 || replay) && command.command_id==AVATAR_DATA_NOTIFY_73)
                                 && let Some(body)=diagnostics::command_body(&command) {
-                                    let profiles=avatar_research::parse(body)?;
+                                    let profiles=avatar_research::parse(command.command_id,body)?;
                                     avatar_guids=profiles.iter().filter_map(|p|p["guid"].as_str()?.parse().ok()).collect();
                                     if args.research_avatars && args.diagnose { diagnostics.targets.extend(avatar_guids.iter().copied()); }
                                     if args.diagnose {diagnostics.targets.extend(profiles.iter().filter(|p|p["avatar_id"].as_u64().is_some_and(|id|args.watch_item.contains(&(id as u32)))).filter_map(|p|p["guid"].as_str()?.parse::<u64>().ok()));}
@@ -784,11 +803,18 @@ async fn capture(
                                         output.emit("character_snapshot",json!({"profiles":account_profiles,"excluded_trial_count":excluded,"raw_profile_count":profiles.len(),"command_id":command.command_id}))?;
                                         for profile in &account_profiles {
                                             if traveler::owned(&profile["avatar_id"]) {
-                                                output.emit("traveler_element_baseline",json!({"guid":profile["guid"],"avatar_id":profile["avatar_id"],"current":traveler::subset(profile),"command_id":20143}))?;
+                                                output.emit("traveler_element_baseline",json!({"guid":profile["guid"],"avatar_id":profile["avatar_id"],"current":traveler::subset(profile),"command_id":command.command_id}))?;
                                             }
                                         }
                                     }
-                                    if args.research_avatars { output.emit("team_snapshot_candidate",avatar_research::parse_teams(body,&profiles)?)?; }
+                                    if args.research_avatars {
+                                        let teams = if command.command_id == AVATAR_DATA_NOTIFY_73 {
+                                            avatar_research::parse_teams_73(body, &profiles, 5)?
+                                        } else {
+                                            avatar_research::parse_teams(body, &profiles)?
+                                        };
+                                        output.emit("team_snapshot_candidate",teams)?;
+                                    }
                                     if args.research_avatars { output.emit("avatar_snapshot_candidate",json!({"command_id":command.command_id,"profiles":profiles,
                                         "interpretation":"unverified_character_fields_not_applied_to_account_state"}))?; }
                             }
@@ -799,7 +825,28 @@ async fn capture(
                             }
                             if args.research_avatars && direction.name()=="outgoing" && let Some(body)=diagnostics::command_body(&command)
                                 && let Some(mut candidate)=avatar_research::team_command(command.command_id,body,&avatar_guids)? {candidate["direction"]=json!(direction.name());output.emit("team_protocol_candidate",candidate)?;}
-                            if args.track_materials && !tracking_health.paused() && let Some(body)=diagnostics::command_body(&command) {
+                            if protocol_73 && args.track_materials && !tracking_health.paused() && incoming
+                                && let Some(body)=diagnostics::command_body(&command) {
+                                if command.command_id==abyss::SUMMARY_73 && let Ok(snapshot)=abyss::summary_73(body) {
+                                    output.emit("abyss_snapshot", snapshot)?;
+                                }
+                                if matches!(command.command_id,theater::LOGIN_RESPONSE_73 | theater::SCREEN_RESPONSE_73)
+                                    && let Ok(snapshot)=theater::snapshot(command.command_id,body) {
+                                    output.emit("theater_snapshot", snapshot)?;
+                                }
+                                for result in [
+                                    profile_state.apply_player_73(command.command_id, body),
+                                    achievement_state.apply_73(command.command_id, body),
+                                ] {
+                                    match result {
+                                        Ok(events)=>for (kind,data) in events {
+                                            output.change(kind,data,&labels,(!replay || args.simulate_realtime || args.log_replay_events) && kind!="achievement_snapshot")?;
+                                        },
+                                        Err(_)=>output.emit("protocol_update_rejected",json!({"command_id":command.command_id}))?,
+                                    }
+                                }
+                            }
+                            if !protocol_73 && args.track_materials && !tracking_health.paused() && let Some(body)=diagnostics::command_body(&command) {
                                 match achievement_state.apply(direction.name()=="incoming",command.command_id,body) {
                                     Ok(events)=>for(kind,data)in events {output.change(kind,data,&labels,(!replay || args.simulate_realtime || args.log_replay_events) && kind!="achievement_snapshot")?;},
                                     Err(_)=>{
@@ -809,7 +856,7 @@ async fn capture(
                                     }
                                 }
                             }
-                            if args.track_materials && !tracking_health.paused() && let Some(body)=diagnostics::command_body(&command) {
+                            if !protocol_73 && args.track_materials && !tracking_health.paused() && let Some(body)=diagnostics::command_body(&command) {
                                 if direction.name()=="incoming" && command.command_id==abyss::COMMAND
                                     && let Ok(snapshot)=abyss::snapshot(body) {
                                     output.emit("abyss_snapshot",snapshot)?;
@@ -840,7 +887,9 @@ async fn capture(
                                     }
                                 }
                             }
-                            if let Some(items) = matches_item_packet(&command).filter(|_| direction.name()=="incoming") {
+                            if incoming && ((!protocol_73 && command.command_id==20892)
+                                || (protocol_73 || replay) && command.command_id==PLAYER_STORE_NOTIFY_73)
+                                && let Some(items) = matches_item_packet(&command) {
                                 let item_count = items.len();
                                 if args.research_avatars && args.diagnose { diagnostics.targets.extend(items.iter().map(|item|item.guid)); }
                                 let reliable_material_baseline = args.track_materials && tracking_health.snapshot();
@@ -857,11 +906,21 @@ async fn capture(
                                         }
                                     }
                                 }
+                                // Only the verified main bag can establish absence for planner stocks.
+                                // A delta also uses field 14, but never establishes a baseline.
+                                let coverage = if reliable_material_baseline && command.command_id==20892 {
+                                    Some("player_store_notify_7_2")
+                                } else if reliable_material_baseline && protocol_73
+                                    && command.command_id==PLAYER_STORE_NOTIFY_73 && !materials.is_empty()
+                                    && diagnostics::command_body(&command).and_then(|b|profile_protocol::uint_fields(b,&[2]).ok())
+                                        .is_some_and(|fields|fields.get(&2)==Some(&1)) {
+                                    Some("player_store_notify_7_3")
+                                } else {None};
                                 output.emit("inventory_snapshot", json!({
                                     "synthetic": false, "command_id": command.command_id,
                                     "completeness": "unverified", "recognized_item_count": item_count,
-                                    "material_completeness": if reliable_material_baseline && command.command_id == 20892 {"full"} else {"unverified"},
-                                    "material_coverage": if reliable_material_baseline && command.command_id == 20892 {Some("player_store_notify_7_2")} else {None},
+                                    "material_completeness": if coverage.is_some() {"full"} else {"unverified"},
+                                    "material_coverage": coverage,
                                     "materials": materials,
                                     "items": inventory::non_materials(&items),
                                 }))?;
@@ -870,7 +929,7 @@ async fn capture(
                             } else {
                                 if args.track_materials && !tracking_health.paused() && let Some(body)=diagnostics::command_body(&command) {
                                     let mut handled_item_deletions=0usize;
-                                    match item_state.apply(direction.name()=="incoming",command.command_id,body) {
+                                    match if protocol_73 {item_state.apply_73(incoming,command.command_id,body)} else {item_state.apply(incoming,command.command_id,body)} {
                                         Ok(changes) => for change in changes {
                                             if change["removed"]==true {handled_item_deletions+=1;}
                                             if !change["item"].is_null() { profile_state.equipment.item(&change["item"]); }
@@ -882,9 +941,14 @@ async fn capture(
                                             output.status("realtime_tracking_paused_invalid_update")?;
                                         }
                                     }
-                                    match material_state.apply(direction.name()=="incoming",command.command_id,body) {
+                                    let changes=if protocol_73 {
+                                        material_state.apply_73(incoming,command.command_id,body)
+                                    } else {
+                                        material_state.apply(incoming,command.command_id,body)
+                                    };
+                                    match changes {
                                         Ok((changes, ignored)) => {
-                                            let ignored=if command.command_id==24980 {ignored.saturating_sub(handled_item_deletions)} else {ignored};
+                                            let ignored=ignored.saturating_sub(handled_item_deletions);
                                             for change in changes {
                                                 output.change("material_changed",json!({"command_id":command.command_id,"change":change,"quantity_semantics":"absolute"}),&labels,!replay || args.simulate_realtime || args.log_replay_events)?;
                                             }
@@ -1047,6 +1111,32 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn protocol_7_3_store_snapshot_uses_the_new_envelope() {
+        use auto_artifactarium::{
+            GameCommand,
+            r#gen::protos::{Item, PacketWithItems73},
+        };
+        use protobuf::Message;
+
+        let mut item = Item::new();
+        item.item_id = 100073;
+        item.guid = 1000;
+        item.mut_material().count = 2;
+        let mut packet = PacketWithItems73::new();
+        packet.items.push(item);
+        let bytes = packet.write_to_bytes().unwrap();
+        let command = GameCommand {
+            command_id: PLAYER_STORE_NOTIFY_73,
+            header_len: 0,
+            data_len: bytes.len() as u32,
+            proto_data: bytes,
+        };
+        let items = matches_item_packet(&command).expect("Known 7.3 inventory envelope");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].material().count, 2);
+    }
+
     #[test]
     fn small_and_empty_known_store_snapshots_initialize_tracking() {
         use auto_artifactarium::r#gen::protos::{Item, PacketWithItems};

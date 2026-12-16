@@ -1,3 +1,4 @@
+import { useViewFilters } from "./useViewFilters";
 import { tr, uiLocale } from "./i18n.mjs";
 import React,{useEffect,useMemo,useState} from 'react';
 import {get, type Row} from './api';
@@ -10,7 +11,7 @@ import { PlannerResourceTable } from './PlannerResourceTable';
 import {allocateGoals} from './allocation.mjs';
 import {progressionReference} from './progression.mjs';
 import {plannerGoalsUrl, plannerPresetName, plannerPresetStorageKey, plannerPresetsUrl, type PlannerPreset} from './planner-presets';
-import { MAX_TRACKED_RESOURCES, PLANNER_SELECTION_CHANGED, setTrackedResources, useTrackedResources } from './resource-hud';
+import { MAX_TRACKED_RESOURCES, PLANNER_SELECTION_CHANGED, setTrackedResources, removePresetTracking, useTrackedResources } from './resource-hud';
 const n=(v:number)=>v.toLocaleString(uiLocale);
 type PlannerProps = {profile:string;tick:number;data:any;catalog:any;requestedGoal?:GoalChoice;onRequestHandled:()=>void;openMaterial:(id:number)=>void;openEntity:(row:Row)=>void};
 
@@ -18,6 +19,8 @@ export function Planner(props: PlannerProps) {
   const storageKey = plannerPresetStorageKey(props.profile);
   const [presets, setPresets] = useState<PlannerPreset[]>([]);
   const [selected, setSelected] = useState(() => localStorage.getItem(storageKey) ?? "default");
+  const [generation, resetGoals] = useState(0);
+  const [confirming, setConfirming] = useState(false);
   const [editor, setEditor] = useState<{id?:string;name:string} | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -33,9 +36,33 @@ export function Planner(props: PlannerProps) {
 
   function choose(id:string) {
     setEditor(null);
+    setConfirming(false);
     setSelected(id);
     localStorage.setItem(storageKey, id);
     window.dispatchEvent(new Event(PLANNER_SELECTION_CHANGED));
+  }
+
+  async function deletePreset() {
+    if (!active || busy || !confirming) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(endpoint, {method:"POST",
+        headers:{"Content-Type":"application/json","X-Vision-Control":"1"},
+        body:JSON.stringify({...active, delete:true})});
+      if (!response.ok) throw Error();
+      const {promoted} = await response.json();
+      removePresetTracking(props.profile, active.id, promoted);
+      setPresets(previous => {
+        const remaining = previous.filter(p => p.id !== active.id);
+        return remaining.length ? remaining.map(p => p.id === promoted ? {...p,id:"default"} : p)
+          : [{id:"default",name:"Основной"}];
+      });
+      resetGoals(n => n+1);
+      choose("default");
+    } catch {
+      setError(tr("Не удалось удалить пресет. Обновите список и повторите попытку."));
+    } finally {setBusy(false);}
   }
 
   async function savePreset() {
@@ -61,9 +88,18 @@ export function Planner(props: PlannerProps) {
       <label>{tr("Пресет ")}<select value={active?.id ?? ""} disabled={!active || busy} onChange={e=>choose(e.target.value)}>
         {presets.map(preset => <option key={preset.id} value={preset.id}>{plannerPresetName(preset)}</option>)}
       </select></label>
-      <button type="button" disabled={!active || busy} onClick={()=>setEditor({name:""})}>{tr("Новый пресет")}</button>
-      {active && <button type="button" disabled={busy} onClick={()=>setEditor(active)}>{tr("Переименовать")}</button>}
+      <button type="button" disabled={!active || busy || confirming} onClick={()=>setEditor({name:""})}>{tr("Новый пресет")}</button>
+      {active && <button type="button" disabled={busy || confirming} onClick={()=>setEditor(active)}>{tr("Переименовать")}</button>}
+      {active && !confirming && <button type="button" className="danger" disabled={busy}
+        onClick={()=>{setEditor(null);setConfirming(true);}}>{presets.length === 1 ? tr("Очистить пресет") : tr("Удалить пресет")}</button>}
     </div>
+    {active && confirming && <div className="planner-presets" role="alert">
+      <span>{presets.length === 1
+        ? tr("Удалить все цели из «{0}» и вернуть название по умолчанию?", plannerPresetName(active))
+        : tr("Удалить пресет «{0}» вместе со всеми его целями?", plannerPresetName(active))}</span>
+      <button type="button" disabled={busy} onClick={()=>setConfirming(false)}>{tr("Отмена")}</button>
+      <button type="button" className="danger" disabled={busy} onClick={()=>void deletePreset()}>{tr("Удалить")}</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
     {editor && <form className="planner-presets" onSubmit={e=>{e.preventDefault();void savePreset();}}>
       <label>{tr("Название пресета ")}<input autoFocus required maxLength={64} value={editor.name}
@@ -71,14 +107,15 @@ export function Planner(props: PlannerProps) {
       <button disabled={busy || !editor.name.trim()}>{tr("Сохранить")}</button>
       <button type="button" disabled={busy} onClick={()=>setEditor(null)}>{tr("Отмена")}</button>
     </form>}
-    {active && <PresetGoals key={active.id} {...props} preset={active.id} />}
+    {active && <PresetGoals key={active.id+":"+generation} {...props} preset={active.id} />}
   </>;
 }
 
 function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,preset,openMaterial,openEntity}:PlannerProps & {preset:string}) {
   const trackedIds = useTrackedResources(profile, preset);
   const [goals,setGoals]=useState<any[]>([]),[draft,setDraft]=useState<any>(null),[error,setError]=useState(''),[reload,setReload]=useState(0),[busy,setBusy]=useState(false);
-  const [pickerOpen,setPickerOpen]=useState(false),[hideCollected,setHideCollected]=useState(false),[loaded,setLoaded]=useState(false);
+  const [pickerOpen,setPickerOpen]=useState(false),[loaded,setLoaded]=useState(false);
+  const [{hideCollected}, updateFilters] = useViewFilters(profile+".planner", {hideCollected:false as boolean});
   const [focusedGoal,setFocusedGoal]=useState<string|null>(null);
   const goalCards=React.useRef(new Map<string,HTMLElement>());
   const draftForm=React.useRef<HTMLFormElement>(null);
@@ -165,7 +202,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
   return <section>
     {error&&<p role="alert">{error}</p>}
     <button className="planner-picker-button" type="button" disabled={!loaded||busy} onClick={()=>setPickerOpen(true)}>{draft?tr("Изменить цель"):tr("Добавить цель")}</button>
-    {pickerOpen&&<GoalPicker choices={choices.filter(choice=>!targetKeys.has(`${choice.collection}:${choice.entity_key}`) &&
+    {pickerOpen&&<GoalPicker profile={profile} choices={choices.filter(choice=>!targetKeys.has(`${choice.collection}:${choice.entity_key}`) &&
         (choice.collection!=="weapons" || !linkedWeaponKeys.has(choice.entity_key)))}
       catalog={catalog} characters={data.collections.characters??[]} name={name}
       onClose={()=>setPickerOpen(false)} onSelect={choice=>{setPickerOpen(false);select(choice);}} />}
@@ -204,14 +241,14 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
     {!goals.length&&<p>{tr("Пока нет целей. Выберите персонажа или оружие.")}</p>}
     {goals.length>0&&<>
       <h3>{tr("Распределение ресурсов")}</h3>
-      <label className="planner-hide-collected"><input type="checkbox" checked={hideCollected} onChange={e=>setHideCollected(e.target.checked)} />{tr(" Скрыть собранное")}</label>
+      <label className="planner-hide-collected"><input type="checkbox" checked={hideCollected} onChange={e=>updateFilters({hideCollected:e.target.checked})} />{tr(" Скрыть собранное")}</label>
       <p>{tr("Сначала выделяются материалы для прямых потребностей всех целей. Остаток идёт на крафт от низкой редкости к высокой. Если материала мало, его получают цели с меньшим числом приоритета.")}</p>
       {!catalog.crafting&&<p role="status">{tr("В выбранной версии справочника нет рецептов. Крафт не включён в расчёт.")}</p>}
       {allocation.partial&&<p role="status">{tr("Часть целей не удалось рассчитать. Для них материалы не выделены.")}</p>}
       <p>{tr("Книги и руда подбираются из запасов. Крафт учитывает сырьё и ранг приключений. Его стоимость добавляется к общей потребности в море.")}</p>
       {groupPlannerResources(allocation.materials.filter(visibleMaterial),catalog).map(group=><details className="planner-resource-group" key={group.key} open>
         <summary>{tr(group.title)}</summary>
-        <PlannerResourceTable rows={group.rows} summary name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
+        <PlannerResourceTable filterKey={profile+".summary."+group.key} rows={group.rows} summary name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
       </details>)}
       {allocation.craftInputs.length>0&&<details className="craft-inputs"><summary>{tr("Сырьё выделено на крафт")}</summary><ul>{allocation.craftInputs.map(m=><li key={m.id}>{item(m.id)} × {n(m.count)}{tr(" · в запасе ")}{m.owned===null?tr("неизвестно"):n(m.owned)}</li>)}</ul><p>{tr("Это сырьё уже исключено из запаса для остальных целей.")}</p></details>}
       <div className="wish-pity-grid planner-goals">{plans.map(({goal:g,plan:p,materials,mora,ready,crafts,craftMora,linkedFrom},index)=>{
@@ -261,7 +298,7 @@ function PresetGoals({profile,tick,data,catalog,requestedGoal,onRequestHandled,p
         {p.status!=='unknown'&&!p.complete&&<>
           <p className={`upgrade-status ${ready?'ready':'shortage'}`}>{ready?(crafts.length&&!row?.unowned?tr("Можно выполнить после крафта"):tr("Все материалы выделены")):materials.some(m=>m.missing===null)||mora!.missing===null?tr("Запасы не подтверждены"):tr("Не все материалы выделены")}</p>
           <p>{p.experience>0&&<>{tr("Осталось опыта: ")}{n(p.experience)}. </>}{item(202)} {n(mora!.count)}{tr("; выделено ")}{mora!.allocated===null?tr("неизвестно"):n(mora!.allocated)}{tr("; не хватает ")}{mora!.missing===null?tr("неизвестно"):n(mora!.missing)}.</p>
-          <PlannerResourceTable rows={materials.filter(visibleMaterial)} name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
+          <PlannerResourceTable filterKey={profile+".goal."+g.goal_id} rows={materials.filter(visibleMaterial)} name={materialName} item={item} tracked={tracked} toggleTracked={toggleTracked} />
           {crafts.length>0&&<details className="craft-steps"><summary>{tr("Крафт: ")}{n(craftMora)}{tr(" моры")}</summary><ol>{crafts.map((step,i)=><li key={`${step.recipeId}:${i}`}>{item(step.inputId)} × {n(step.inputCount)} → {item(step.itemId)} × {n(step.count)}<br/><small>{n(step.mora)}{tr(" моры")}</small></li>)}</ol><p>{tr("Стоимость крафта включена в общую мору цели. Предметы появятся в инвентаре после крафта в игре.")}</p></details>}
         </>}
         {g.goal_id.endsWith(':weapon')

@@ -72,6 +72,93 @@ impl Store {
         Ok(json!({"id":id,"name":name}))
     }
 
+    async fn planner_change(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        profile: &str,
+        revision: i64,
+        payload: Value,
+    ) -> Result<()> {
+        let capture = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO captures VALUES(?,?,?,?,?,1,'system',strftime('%Y-%m-%dT%H:%M:%fZ','now'))").bind(&capture).bind(format!("planner:{capture}")).bind("{}").bind("{\"mode\":\"system\"}").bind("planner-v1").execute(&mut **tx).await?;
+        sqlx::query("INSERT INTO epochs VALUES(?,'0',?,'user_goal')")
+            .bind(&capture)
+            .bind(profile)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("INSERT INTO events VALUES(?,1,'0',?,'planner.changed',?,?,'applied',?)")
+            .bind(&capture)
+            .bind(profile)
+            .bind(crate::ingest::now_ms())
+            .bind(json!({"kind":"planner.changed","payload":payload}).to_string())
+            .bind(revision)
+            .execute(&mut **tx)
+            .await?;
+        sqlx::query("INSERT INTO change_log VALUES(?,?,1,?,?)")
+            .bind(revision)
+            .bind(&capture)
+            .bind(profile)
+            .bind("[\"planner\"]")
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn delete_planner_preset(
+        &mut self,
+        profile: &str,
+        id: &str,
+        expected_name: &str,
+    ) -> Result<Value> {
+        let mut tx = self.connection.begin().await?;
+        let name: Option<String> = sqlx::query_scalar("SELECT COALESCE(p.name,'Основной') FROM profiles a LEFT JOIN planner_presets p ON p.profile_id=a.profile_id AND p.preset_id=? WHERE a.profile_id=? AND (p.preset_id IS NOT NULL OR ?='default')")
+            .bind(id).bind(profile).bind(id).fetch_optional(&mut *tx).await?;
+        ensure!(
+            name.as_deref() == Some(expected_name),
+            "Preset changed or missing"
+        );
+        // Unmapped goals belong to the implicit default. Delete goals before their links.
+        let deleted=sqlx::query("DELETE FROM planner_goals WHERE profile_id=? AND goal_id IN (
+            SELECT g.goal_id FROM planner_goals g LEFT JOIN planner_preset_goals m USING(profile_id,goal_id)
+            WHERE g.profile_id=? AND COALESCE(m.preset_id,'default')=?)")
+            .bind(profile).bind(profile).bind(id).execute(&mut *tx).await?.rows_affected();
+        sqlx::query("DELETE FROM planner_presets WHERE profile_id=? AND preset_id=?")
+            .bind(profile)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        // Keep the default slot stable for old clients and backups. Only the chosen
+        // successor loses its mapping. Its goal IDs, values and revisions survive.
+        let mut promoted = None;
+        if id == "default" {
+            let next:Option<String>=sqlx::query_scalar("SELECT preset_id FROM planner_presets WHERE profile_id=? ORDER BY name COLLATE NOCASE,preset_id LIMIT 1")
+                .bind(profile).fetch_optional(&mut *tx).await?;
+            if let Some(next) = next {
+                sqlx::query("DELETE FROM planner_preset_goals WHERE profile_id=? AND preset_id=?")
+                    .bind(profile)
+                    .bind(&next)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("UPDATE planner_presets SET preset_id='default' WHERE profile_id=? AND preset_id=?")
+                    .bind(profile).bind(&next).execute(&mut *tx).await?;
+                promoted = Some(next);
+            }
+        }
+        let revision: i64 = sqlx::query_scalar(
+            "UPDATE store_meta SET revision=revision+1 WHERE singleton=1 RETURNING revision",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        Self::planner_change(
+            &mut tx,
+            profile,
+            revision,
+            json!({"preset_id":id,"deleted":true,"goals_deleted":deleted,"promoted":promoted}),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(json!({"deleted":id,"promoted":promoted,"goals_deleted":deleted}))
+    }
+
     pub async fn planner_goals(&mut self, profile: &str, preset: &str) -> Result<Value> {
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profiles WHERE profile_id=? AND (?='default' OR EXISTS(SELECT 1 FROM planner_presets WHERE profile_id=profiles.profile_id AND preset_id=?)))")
             .bind(profile).bind(preset).bind(preset).fetch_one(&mut self.connection).await?;
@@ -269,31 +356,13 @@ impl Store {
                 .await?;
             }
         }
-        let capture = uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO captures VALUES(?,?,?,?,?,1,'system',strftime('%Y-%m-%dT%H:%M:%fZ','now'))").bind(&capture).bind(format!("planner:{capture}")).bind("{}").bind("{\"mode\":\"system\"}").bind("planner-v1").execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO epochs VALUES(?,'0',?,'user_goal')")
-            .bind(&capture)
-            .bind(profile)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO events VALUES(?,1,'0',?,'planner.changed',?,?,'applied',?)")
-            .bind(&capture)
-            .bind(profile)
-            .bind(crate::ingest::now_ms())
-            .bind(
-                json!({"kind":"planner.changed","payload":{"goal_id":id,"deleted":delete}})
-                    .to_string(),
-            )
-            .bind(revision)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO change_log VALUES(?,?,1,?,?)")
-            .bind(revision)
-            .bind(&capture)
-            .bind(profile)
-            .bind("[\"planner\"]")
-            .execute(&mut *tx)
-            .await?;
+        Self::planner_change(
+            &mut tx,
+            profile,
+            revision,
+            json!({"goal_id":id,"deleted":delete}),
+        )
+        .await?;
         tx.commit().await?;
         Ok(json!({"goal_id":id,"revision":revision.to_string(),"deleted":delete}))
     }
@@ -434,6 +503,49 @@ mod tests {
         assert_eq!(
             s.planner_goals(&id, future_id).await.unwrap(),
             restored.planner_goals(&id, future_id).await.unwrap()
+        );
+        let original = restored.planner_goals(&id, "default").await.unwrap();
+        let other = restored.planner_goals(&id, future_id).await.unwrap();
+        let name = alternate["name"].as_str().unwrap();
+        assert!(
+            restored
+                .delete_planner_preset("other", alternate_id, name)
+                .await
+                .is_err()
+        );
+        assert!(
+            restored
+                .delete_planner_preset(&id, alternate_id, "stale")
+                .await
+                .is_err()
+        );
+        let result = restored
+            .delete_planner_preset(&id, alternate_id, name)
+            .await
+            .unwrap();
+        assert_eq!(result["goals_deleted"], 1);
+        assert!(restored.planner_goals(&id, alternate_id).await.is_err());
+        assert_eq!(
+            restored.planner_goals(&id, "default").await.unwrap(),
+            original
+        );
+        let result = restored
+            .delete_planner_preset(&id, "default", "Максимум")
+            .await
+            .unwrap();
+        assert_eq!(result["promoted"], future_id);
+        assert_eq!(restored.planner_goals(&id, "default").await.unwrap(), other);
+        restored
+            .delete_planner_preset(&id, "default", "Future")
+            .await
+            .unwrap();
+        assert_eq!(
+            restored.planner_presets(&id).await.unwrap()["presets"],
+            json!([{"id":"default","name":"Основной"}])
+        );
+        assert_eq!(
+            restored.planner_goals(&id, "default").await.unwrap()["goals"],
+            json!([])
         );
         s.save_planner_goal(&id, json!({"goal_id":alternate_goal["goal_id"],"revision":alternate_goal["revision"],"preset_id":alternate_id,"delete":true})).await.unwrap();
         assert_eq!(

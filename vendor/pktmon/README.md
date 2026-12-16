@@ -1,3 +1,5 @@
+[English](README.md) · [Русский](README.ru.md)
+
 # PktMon
 ![Crates.io Version](https://img.shields.io/crates/v/pktmon)
 

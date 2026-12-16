@@ -1,8 +1,10 @@
-# Сборка и проверки
+[English](BUILD.md) · [Русский](BUILD.ru.md)
 
-Среда: Windows x64, Git, Rust/MSVC 1.99.1, Visual Studio C++ Build Tools,
-Node.js 24.22.1. Для тестов — Python 3.14 и requirements-dev.txt. Rust закреплён
-в rust-toolchain.toml, зависимости — в Cargo.lock и web/package-lock.json.
+# Building and testing Vision Overlay
+
+Use Windows x64, Git, Rust/MSVC 1.99.1, Visual Studio C++ Build Tools with the Windows SDK and Node.js 24.22.1. Tests also need Python 3.14 and `requirements-dev.txt`. The toolchain is pinned in `rust-toolchain.toml` and dependencies are locked in `Cargo.lock` and `web/package-lock.json`.
+
+## Build both editions
 
 ```powershell
 git clone https://github.com/w1ldy0uth/vision-overlay.git
@@ -13,47 +15,37 @@ $payload = Get-ChildItem dist -Directory -Filter '*-windows-x64-portable' | Sele
 & ./scripts/Build-Installer.ps1 -Payload $payload.FullName -Compiler $compiler
 ```
 
-Скрипт проверяет и распаковывает packaging/catalog/bootstrap.visioncatalog.gz,
-запускает Rust-валидатор полного справочника, формирует console-reference файлы,
-собирает frontend и встраивает его в сервер. Затем собирает release EXE,
-проверяет официальный Python runtime по закреплённому SHA256, собирает лицензии,
-ZIP и контрольные суммы. Рабочая установка и личная БД не нужны. При первой
-сборке нужен интернет для Rust/npm/Python-зависимостей.
+The build verifies and unpacks `packaging/catalog/bootstrap.visioncatalog.gz`, validates the full catalog in Rust, generates console reference files, builds the frontend and embeds it in the server. It builds the release executables, checks the official Python runtime against its pinned SHA-256 hash and collects licenses. The first build needs internet access for dependencies. It requires no working installation or personal database.
 
-Для другого справочника передайте -CatalogBundle <пакет.visioncatalog>.
-Неполный/повреждённый пакет отвергается. Происхождение и хеши источников
-начального справочника записаны в packaging/catalog/source.json.
+Pass `-CatalogBundle <file.visioncatalog>` to build with another catalog. Incomplete or damaged bundles fail validation. See `packaging/catalog/source.json` for the bundled catalog's provenance and input hashes.
 
-Публикуемый файл — `dist/VisionOverlay-<версия>-windows-x64-setup.exe`.
-Portable ZIP используется как промежуточный артефакт для проверки состава.
-Версия определяется workspace.package.version; -Version может только подтвердить
-то же значение. Output не перезаписывается: для повторной сборки используйте
-другой чистый checkout или сохраните предыдущий output отдельно.
+Both `dist/VisionOverlay-<version>-windows-x64-portable.zip` and `dist/VisionOverlay-<version>-windows-x64-setup.exe` ship with SHA-256 files. The installer uses the verified portable payload. `workspace.package.version` determines the version. An explicit `-Version` must match. The scripts never overwrite existing output. Move previous output aside or start with a clean checkout.
 
-## Проверки
+## Checks
+
+Replace `<version>` in the paths with the release number.
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python scripts/audit_publication.py
+python scripts/check_release.py
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
+cargo test -p pktmon --lib --locked
 cargo test -p auto-artifactarium --lib --locked
 python -m unittest discover -s scripts -p "test_*.py"
 python scripts/check_contract_examples.py
 npm --prefix web test
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-AutoCapturePolicy.ps1
-python scripts/verify_portable.py dist/VisionOverlay-<версия>-windows-x64-portable.zip --output local-data/portable-check-new
+python scripts/verify_portable.py dist/VisionOverlay-<version>-windows-x64-portable.zip --output local-data/portable-check-new
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Test-InstalledUpdater.ps1
-python scripts/verify_installer.py dist/VisionOverlay-<версия>-windows-x64-setup.exe --output local-data/installer-check-new
+python scripts/verify_installer.py dist/VisionOverlay-<version>-windows-x64-setup.exe --output local-data/installer-check-new
 ```
 
-Portable-проверка сверяет ZIP/хеши, embedded Python и demo probe, запускает
-приложение с пустой БД, проверяет полный справочник и gi.json, повторный экземпляр,
-shutdown, перенос в путь с кириллицей/пробелами. Игра, реальный захват и задачи
-Windows не запускаются. На CI используется --headless без зависимости от Explorer/трея.
+The portable check verifies the archive, hashes, embedded Python and demo probe. It starts with an empty database, checks the full catalog, `gi.json`, duplicate startup, shutdown and relocation to a path containing Cyrillic characters and spaces. It does not launch the game, live capture or Windows tasks. CI uses `--headless` to avoid depending on Explorer or the tray.
 
-## Debug
+## Debugging
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File scripts/Build-Web.ps1
@@ -61,19 +53,12 @@ cargo build --workspace --locked
 ./target/debug/vision-server.exe --initialize
 ```
 
-Debug по умолчанию использует local-data и порт 18788; portable — data относительно
-EXE и порт 18789. Игнорируемая docs содержит рабочую историю, публичные инструкции — guides.
+Debug builds default to `local-data` and port `18788`. Portable builds use `data` beside the executable and port `18789`. The ignored `docs` directory holds private development history. Public instructions live in `guides`.
 
-## Релиз
+## Releases
 
-CI проверяет код, portable-архив и установщик. Push тега, совпадающего
-с версией, запускает ту же проверку и отдельный job публикации.
-Он получает обе сборки и публикует их с контрольными суммами в prerelease. Build job имеет contents: read,
-publish job — contents: write только для тегов. Actions закреплены на полные SHA.
-GitHub runner с инструментами сборки не заменяет проверку чистой Windows с игрой;
-для первой беты она явно отложена.
+CI checks the code and both Windows packages. Pushing a matching version tag runs the same checks and a separate publication job. The build job has read-only access. Only the tag publication job can write repository contents. Actions are pinned by commit. CI cannot reproduce every Windows and game configuration.
 
-ZIP формируется встроенным Python с прямыми слешами в именах записей независимо от ОС.
-Шаг публикации сверяет SHA256 обеих сборок, версию и коммит разрешённого тега.
-Сборки с флагом `-Development` предназначены для локальной проверки. У них отдельные
-идентификатор установки и каталог данных, а имена файлов заканчиваются на `-dev`.
+Python writes ZIP entry paths with forward slashes on every OS. Publication verifies each artifact's SHA-256, version and resolved tag commit. Tags ending in `-beta.N` produce prereleases. Stable versions become the latest release. Both downloads include checksum files.
+
+Use `-Development` for local package tests. These builds use a separate installation ID and data folder, and their filenames end in `-dev`.

@@ -268,8 +268,11 @@ impl Projection {
                 if materials_full {
                     ensure!(
                         d["synthetic"] == false
-                            && d["command_id"] == 20892
-                            && d["material_coverage"] == "player_store_notify_7_2"
+                            && ((d["command_id"] == 20892
+                                && d["material_coverage"] == "player_store_notify_7_2")
+                                || (d["command_id"] == 28546
+                                    && d["material_coverage"] == "player_store_notify_7_3"
+                                    && !groups["material_stacks"].is_empty()))
                             && d["recognized_item_count"].as_u64() == Some(seen.len() as u64),
                         "Unsupported material coverage evidence"
                     );

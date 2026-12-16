@@ -7,6 +7,17 @@ import {
   relevant,
   describeOperation,
 } from "../src/model.mjs";
+test("friendship history shows EXP gains and distinguishes a level transition", () => {
+  const describe = (level, exp) => describeOperation({
+    action: "set",
+    expected: { avatar_id: 10000035, friendship: { level: 7, exp: 1595 } },
+    values: { avatar_id: 10000035, friendship: { level, exp } },
+  }, () => "Ци Ци");
+  assert.equal(describe(7, 1635), "Ци Ци · опыт дружбы +40 (1595 → 1635)");
+  assert.equal(describe(8, 0), "Ци Ци · уровень дружбы 7 → 8");
+  assert.equal(describe(7, 1595), "Ци Ци");
+  assert.equal(describe(7, null), "Ци Ци");
+});
 test("fight property history recognizes a changed total and an explicit zero", () => {
   assert.match(
     describeOperation(

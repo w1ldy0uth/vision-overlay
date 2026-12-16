@@ -1,4 +1,4 @@
-//! Protocol 7.2: incoming 7608 Item counts and 24980 field-15 GUID deletions.
+//! Inventory material counts from confirmed, version-specific messages.
 use auto_artifactarium::r#gen::protos::Item;
 use protobuf::{CodedInputStream, Message};
 use serde::Serialize;
@@ -28,6 +28,9 @@ pub struct State {
     materials: BTreeMap<u64, Stock>,
 }
 
+pub const ITEM_CHANGE_73: u16 = 21789;
+pub const ITEM_DELETE_73: u16 = 24623;
+
 impl State {
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -48,9 +51,14 @@ impl State {
         self.ready = true;
     }
 
-    pub fn report(&self) -> serde_json::Value {
+    pub fn report(&self, protocol_73: bool) -> serde_json::Value {
+        let coverage = if protocol_73 {
+            "material_item_updates_protocol_7_3"
+        } else {
+            "material_item_updates_protocol_7_2"
+        };
         serde_json::json!({"snapshot_available":self.ready,"materials":self.materials.values().collect::<Vec<_>>(),
-            "coverage":"material_item_updates_protocol_7_2","new_guids_supported":true,"deletion_supported":true,"zero_rows_retained":true})
+            "coverage":coverage,"new_guids_supported":true,"deletion_supported":true,"zero_rows_retained":!protocol_73})
     }
 
     pub fn apply(
@@ -64,9 +72,28 @@ impl State {
         }
         anyhow::ensure!(body.len() <= 262144, "Material update exceeds size limit");
         if command == 24980 {
-            return self.delete(body);
+            return self.delete(command, body);
         }
-        let updates = parse_updates(body)?;
+        self.update(parse_updates(body)?)
+    }
+
+    pub fn apply_73(
+        &mut self,
+        incoming: bool,
+        command: u16,
+        body: &[u8],
+    ) -> anyhow::Result<(Vec<Change>, usize)> {
+        if !incoming || !self.ready {
+            return Ok((Vec::new(), 0));
+        }
+        match command {
+            ITEM_CHANGE_73 => self.update(parse_updates_73(body)?),
+            ITEM_DELETE_73 => self.delete(command, body),
+            _ => Ok((Vec::new(), 0)),
+        }
+    }
+
+    fn update(&mut self, updates: Vec<Item>) -> anyhow::Result<(Vec<Change>, usize)> {
         let mut changes = Vec::new();
         let mut ignored = 0;
         for item in updates {
@@ -118,8 +145,8 @@ impl State {
         Ok((changes, ignored))
     }
 
-    fn delete(&mut self, body: &[u8]) -> anyhow::Result<(Vec<Change>, usize)> {
-        let guids = parse_deletions(body)?;
+    fn delete(&mut self, command: u16, body: &[u8]) -> anyhow::Result<(Vec<Change>, usize)> {
+        let guids = parse_deletions(command, body)?;
         let mut changes = Vec::new();
         let mut ignored = 0;
         // Deterministic order for a message containing multiple deletions.
@@ -142,21 +169,33 @@ impl State {
                 count: 0,
                 delta: -i64::from(stock.count),
             });
-            stock.count = 0;
+            if command == ITEM_DELETE_73 {
+                // The store deletes this GUID. A later acquisition must start a new row.
+                self.materials.remove(&guid);
+            } else {
+                stock.count = 0;
+            }
         }
         Ok((changes, ignored))
     }
 }
 
 pub(crate) fn parse_updates(body: &[u8]) -> anyhow::Result<Vec<Item>> {
+    parse_updates_at(body, 1)
+}
+pub(crate) fn parse_updates_73(body: &[u8]) -> anyhow::Result<Vec<Item>> {
+    parse_updates_at(body, 14)
+}
+
+fn parse_updates_at(body: &[u8], item_field: u32) -> anyhow::Result<Vec<Item>> {
     anyhow::ensure!(body.len() <= 262144, "Item update exceeds size limit");
     let mut input = CodedInputStream::from_bytes(body);
     let mut updates = Vec::new();
     let mut seen = HashSet::new();
     // Parse the complete envelope before mutating: malformed tails must not partly apply.
     while let Some(tag) = input.read_raw_tag_or_eof()? {
-        if tag >> 3 == 1 {
-            anyhow::ensure!(tag == 10, "Unexpected wire type for Item list");
+        if tag >> 3 == item_field {
+            anyhow::ensure!(tag & 7 == 2, "Unexpected wire type for Item list");
             let item = Item::parse_from_bytes(&input.read_bytes()?)?;
             anyhow::ensure!(updates.len() < 4096, "Too many material update entries");
             anyhow::ensure!(seen.insert(item.guid), "Duplicate GUID in update envelope");
@@ -167,7 +206,13 @@ pub(crate) fn parse_updates(body: &[u8]) -> anyhow::Result<Vec<Item>> {
     }
     Ok(updates)
 }
-pub(crate) fn parse_deletions(body: &[u8]) -> anyhow::Result<HashSet<u64>> {
+pub(crate) fn parse_deletions(command: u16, body: &[u8]) -> anyhow::Result<HashSet<u64>> {
+    let list = match command {
+        24980 => 15,
+        ITEM_DELETE_73 => 13,
+        _ => anyhow::bail!("Unknown deletion layout"),
+    };
+    let mut store = None;
     anyhow::ensure!(body.len() <= 262144, "Deletion exceeds size limit");
     let mut input = CodedInputStream::from_bytes(body);
     let mut guids = HashSet::new();
@@ -181,8 +226,12 @@ pub(crate) fn parse_deletions(body: &[u8]) -> anyhow::Result<HashSet<u64>> {
     // Read the whole envelope before applying any deletion.
     while let Some(tag) = input.read_raw_tag_or_eof()? {
         match tag {
-            120 => add(input.read_uint64()?)?, // protobuf also permits unpacked repeated uint64
-            122 => {
+            t if command == ITEM_DELETE_73 && t >> 3 == 14 => {
+                anyhow::ensure!(t & 7 == 0 && store.is_none(), "Invalid store selector");
+                store = Some(input.read_uint32()?);
+            }
+            t if t == list << 3 => add(input.read_uint64()?)?,
+            t if t == (list << 3 | 2) => {
                 let bytes = input.read_bytes()?;
                 let mut packed = CodedInputStream::from_bytes(&bytes);
                 while !packed.eof()? {
@@ -190,10 +239,13 @@ pub(crate) fn parse_deletions(body: &[u8]) -> anyhow::Result<HashSet<u64>> {
                 }
             }
             _ => {
-                anyhow::ensure!(tag >> 3 != 15, "Unexpected deletion GUID wire type");
+                anyhow::ensure!(tag >> 3 != list, "Unexpected deletion GUID wire type");
                 protobuf::rt::skip_field_for_tag(tag, &mut input)?;
             }
         }
+    }
+    if command == ITEM_DELETE_73 && store != Some(1) {
+        return Ok(HashSet::new());
     }
     Ok(guids)
 }
@@ -201,6 +253,51 @@ pub(crate) fn parse_deletions(body: &[u8]) -> anyhow::Result<HashSet<u64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn protocol_73_updates_absolute_counts_only_for_its_message() {
+        let mut item = Item::new();
+        item.item_id = 100025;
+        item.guid = 42;
+        item.mut_material().count = 82;
+        let mut state = State::default();
+        state.snapshot(&[item.clone()]);
+
+        item.mut_material().count = 83;
+        let mut body = Vec::new();
+        {
+            let mut out = protobuf::CodedOutputStream::vec(&mut body);
+            out.write_bytes(14, &item.write_to_bytes().unwrap())
+                .unwrap();
+            out.flush().unwrap();
+        }
+        assert!(state.apply_73(true, 7608, &body).unwrap().0.is_empty());
+        assert!(
+            state
+                .apply_73(false, ITEM_CHANGE_73, &body)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        let (changes, ignored) = state.apply_73(true, ITEM_CHANGE_73, &body).unwrap();
+        assert_eq!(ignored, 0);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            (
+                changes[0].previous_count,
+                changes[0].count,
+                changes[0].delta
+            ),
+            (82, 83, 1)
+        );
+        assert!(
+            state
+                .apply_73(true, ITEM_CHANGE_73, &body)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
+
     fn deletion(guids: &[u64], packed: bool) -> Vec<u8> {
         let mut body = Vec::new();
         {
@@ -223,6 +320,70 @@ mod tests {
             out.flush().unwrap();
         }
         body
+    }
+    #[test]
+    fn store_deletions_73_route_materials_and_equipment_once() {
+        let mut books = item(74);
+        books.item_id = 104003;
+        let mut weapon = Item::new();
+        weapon.item_id = 12101;
+        weapon.guid = 42;
+        weapon.mut_equip().mut_weapon().level = 1;
+        let initial = [books, weapon];
+        let mut s = State::default();
+        let mut items = crate::item_state::State::default();
+        s.snapshot(&initial);
+        items.snapshot(&initial);
+        // store 1, packed GUIDs 999 and 42
+        let deletion = [112, 1, 106, 3, 231, 7, 42];
+        assert!(
+            s.apply_73(false, ITEM_DELETE_73, &deletion)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(
+            s.apply_73(true, ITEM_DELETE_73, &deletion[2..])
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(
+            s.apply_73(true, ITEM_DELETE_73, &[112, 2, 104, 231, 7])
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(s.apply_73(true, ITEM_DELETE_73, &deletion[..6]).is_err());
+        assert!(
+            s.apply_73(true, ITEM_DELETE_73, &[112, 1, 104, 231, 7, 104, 231, 7])
+                .is_err()
+        );
+        let gear = items.apply_73(true, ITEM_DELETE_73, &deletion).unwrap();
+        assert_eq!(gear.len(), 1);
+        assert_eq!(gear[0]["item_id"], 12101);
+        let (changes, other) = s.apply_73(true, ITEM_DELETE_73, &deletion).unwrap();
+        assert_eq!(other, 1);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].delta, -74);
+        assert!(changes[0].removed);
+        assert!(
+            s.apply_73(true, ITEM_DELETE_73, &deletion)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert!(
+            items
+                .apply_73(true, ITEM_DELETE_73, &deletion)
+                .unwrap()
+                .is_empty()
+        );
+        let mut restock = initial[0].clone();
+        restock.mut_material().count = 1;
+        let mut body = envelope(&[restock]);
+        body[0] = (14 << 3) | 2;
+        assert!(s.apply_73(true, ITEM_CHANGE_73, &body).unwrap().0[0].new_entry);
     }
     #[test]
     fn deletion_zeroes_known_material_and_is_idempotent_and_session_scoped() {

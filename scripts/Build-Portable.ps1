@@ -61,10 +61,15 @@ try {
     [IO.File]::WriteAllText((Join-Path $destination 'components/python/python314._pth'),"python314.zip`n.`n../scripts`n",[Text.UTF8Encoding]::new($false))
     $manifest=@{schema_version=1;version=$Version;build_commit=$buildCommit}
     [IO.File]::WriteAllText((Join-Path $destination 'portable.json'),($manifest | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-    Copy-Item -LiteralPath (Join-Path $root 'packaging/README.ru.txt') -Destination (Join-Path $destination 'README.txt')
+    foreach ($readme in 'README.md','README.ru.md') {
+        Copy-Item -LiteralPath (Join-Path $root "packaging/$readme") -Destination $destination
+    }
+    Copy-Item -LiteralPath (Join-Path $destination 'README.md') -Destination (Join-Path $destination 'README.txt')
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $destination 'licenses/VisionOverlay-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $root 'web/public/fonts/Nunito-OFL.txt') -Destination (Join-Path $destination 'licenses')
-    Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $destination 'licenses')
+    foreach ($notice in 'THIRD_PARTY_NOTICES.md','THIRD_PARTY_NOTICES.ru.md') {
+        Copy-Item -LiteralPath (Join-Path $root $notice) -Destination (Join-Path $destination 'licenses')
+    }
     Copy-Item -LiteralPath (Join-Path $root 'packaging/catalog/source.json') -Destination (Join-Path $destination 'components/reference/catalog-source.json')
     Copy-Item -LiteralPath (Join-Path $root 'web/src/data/PAIMON_LICENSE.txt') -Destination (Join-Path $destination 'licenses')
     foreach ($name in 'react','react-dom','scheduler') { Copy-Item -LiteralPath (Join-Path $root "web/node_modules/$name/LICENSE") -Destination (Join-Path $destination "licenses/$name-LICENSE.txt") }

@@ -1,21 +1,25 @@
 //! Offline research of public player identity and Adventure Rank properties.
 //! Login packet handling exports only UID; credential-bearing fields are skipped.
 use anyhow::{Result, ensure};
+use auto_artifactarium::LOGIN_RESPONSE_73;
 use auto_artifactarium::r#gen::protos::PropValue;
 use protobuf::{CodedInputStream, Message};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+pub const SOCIAL_73: u16 = 25603;
+
 pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
-    if !matches!(command, 27808 | 7193 | 22660 | 9233) {
+    let login = matches!(command, 27808 | LOGIN_RESPONSE_73);
+    if !login && !matches!(command, 7193 | 22660 | 9233 | SOCIAL_73) {
         return Ok(None);
     }
     ensure!(
         body.len() <= 2 * 1024 * 1024,
         "Player research message too large"
     );
-    if command == 9233 {
-        return social(body).map(Some);
+    if matches!(command, 9233 | SOCIAL_73) {
+        return social(command, body).map(Some);
     }
     let mut input = CodedInputStream::from_bytes(body);
     let mut uid = None;
@@ -28,7 +32,7 @@ pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
         count += 1;
         ensure!(count <= 8192, "Too many player fields");
         let field = tag >> 3;
-        if command == 27808 {
+        if login {
             if field == 9 {
                 ensure!(tag & 7 == 0 && uid.is_none(), "Invalid UID field");
                 let value = input.read_uint32()?;
@@ -92,11 +96,12 @@ fn scalars(bytes: &[u8]) -> Result<BTreeMap<u32, u64>> {
     }
     Ok(result)
 }
-fn social(body: &[u8]) -> Result<Value> {
+fn social(command: u16, body: &[u8]) -> Result<Value> {
+    let record_field = if command == SOCIAL_73 { 6 } else { 2 };
     let mut records = Vec::new();
     for (_, bytes) in crate::profile_protocol::nested(body)?
         .into_iter()
-        .filter(|(field, _)| *field == 2)
+        .filter(|(field, _)| *field == record_field)
     {
         ensure!(
             records.len() < 256 && bytes.len() <= 65536,
@@ -167,7 +172,7 @@ fn social(body: &[u8]) -> Result<Value> {
         records.push(json!({"uid":uid,"nickname":text.get(&2),"signature":text.get(&5),"adventure_rank":scalar.get(&3),"world_level":scalar.get(&7),"name_card_id":scalar.get(&14),"achievement_count":scalar.get(&18),"birthday":birthday.as_ref().map(|b|json!({"month":b.get(&1),"day":b.get(&2)})),"show_avatars":avatars,"show_name_card_ids":cards,"profile_picture_raw":picture,"raw_scalar_fields":scalar}));
     }
     Ok(
-        json!({"command_id":9233,"social_records":records,"interpretation":"public_social_profile_not_login_identity"}),
+        json!({"command_id":command,"social_records":records,"interpretation":"public_social_profile_not_login_identity"}),
     )
 }
 

@@ -101,6 +101,10 @@ enum CommandId {
     PlayerStoreNotify = 20892,
 }
 
+pub const AVATAR_DATA_NOTIFY_73: u16 = 3249;
+pub const PLAYER_STORE_NOTIFY_73: u16 = 28546;
+pub const LOGIN_RESPONSE_73: u16 = 5855;
+
 /// Game command header.
 ///
 /// Contains the type of the command in `command_id`
@@ -214,9 +218,15 @@ pub struct GameSniffer {
     rsa_keys: Vec<RsaPrivateKey>,
     sent_time: Option<u64>,
     possible_seeds: Vec<u64>,
+    verified_login_command: Option<u16>,
 }
 
 impl GameSniffer {
+    /// Command recognized by the existing login decoder in the last received packet.
+    pub fn verified_login_command(&self) -> Option<u16> {
+        self.verified_login_command
+    }
+
     pub fn decoded_body_count(&self) -> u64 { self.decoded_bodies }
     /// Optional bounded envelope decoder. No packet or key data is logged here.
     pub fn set_body_decoder(mut self, decoder: impl FnMut(&[u8], usize) -> Result<Vec<u8>, String> + Send + 'static) -> Self {
@@ -259,6 +269,7 @@ impl GameSniffer {
 
     #[instrument(skip_all, fields(len = bytes.len()))]
     pub fn receive_packet(&mut self, bytes: Vec<u8>) -> Option<GamePacket> {
+        self.verified_login_command = None;
         let packet = parse_connection_packet(&PORTS, bytes)?;
         match packet {
             ConnectionPacket::HandshakeRequested => {
@@ -449,6 +460,7 @@ impl GameSniffer {
                 info!(?self.possible_seeds, "setting new possible session seeds");
                 let header_command = command.parse_proto::<PacketHead>().unwrap();
                 self.sent_time = Some(header_command.sent_ms);
+                self.verified_login_command = Some(command.command_id);
                 info!(?self.sent_time, "setting new send time");
             }
         }
@@ -462,19 +474,24 @@ pub fn matches_achievement_packet(game_command: &GameCommand) -> Option<Vec<Achi
 }
 
 pub fn matches_item_packet(game_command: &GameCommand) -> Option<Vec<r#gen::protos::Item>> {
-    if !game_command.is_player_store_notify() {
+    // The confirmed 7.2 store can be empty on a new account. Until the 7.3
+    // empty-store envelope is verified, require an observed item in replay.
+    let items = if game_command.is_player_store_notify() {
+        game_command.parse_proto::<r#gen::protos::PacketWithItems>().ok()?.items
+    } else if game_command.command_id == PLAYER_STORE_NOTIFY_73 {
+        let items = game_command.parse_proto::<r#gen::protos::PacketWithItems73>().ok()?.items;
+        if items.is_empty() {
+            return None;
+        }
+        items
+    } else {
         return None;
-    }
-
-    // The command ID already identifies PlayerStoreNotify. The generic heuristic
-    // requires ten items to avoid false positives across unrelated commands, but
-    // a new account can legitimately have fewer items (or none).
-    let packet = game_command.parse_proto::<r#gen::protos::PacketWithItems>().ok()?;
+    };
     let mut guids = std::collections::HashSet::new();
-    if packet.items.iter().any(|item| item.item_id == 0 || item.guid == 0 || !guids.insert(item.guid)) {
+    if items.iter().any(|item| item.item_id == 0 || item.guid == 0 || !guids.insert(item.guid)) {
         return None;
     }
-    Some(packet.items)
+    Some(items)
 }
 
 pub fn matches_avatar_packet(game_command: &GameCommand) -> Option<Vec<r#gen::protos::AvatarInfo>> {

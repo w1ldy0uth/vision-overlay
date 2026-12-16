@@ -1,0 +1,336 @@
+.calculator,
+.build-settings,
+.build-card {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+}
+.calculator {
+  container-type: inline-size;
+}
+.calculator .build-card,
+.build-empty {
+  padding: 20px;
+}
+.build-empty {
+  text-align: center;
+  color: var(--muted);
+}
+.build-empty strong {
+  color: #dae9e8;
+  font-size: 17px;
+}
+.build-bar,
+.build-ident,
+.build-gear-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.build-bar {
+  flex-wrap: wrap;
+}
+.build-bar .build-ident {
+  margin-right: auto;
+}
+.build-actions input {
+  flex: 1;
+  min-width: 150px;
+}
+.build-primary {
+  color: #0b211f;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+.build-primary:hover {
+  background: #a2e7d2;
+}
+.build-delete,
+.build-down {
+  color: #ffa8a8;
+}
+.build-list,
+.build-gear-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+}
+.build-list .build-card {
+  align-content: space-between;
+}
+.build-card h2,
+.build-card h3,
+.build-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.build-card h2 {
+  font-size: 21px;
+}
+.build-card h3 {
+  font-size: 17px;
+}
+.build-card small,
+.build-choice small,
+.build-ident div > span {
+  font-size: 13px;
+  color: #99b2b7;
+  line-height: 1.45;
+}
+.build-ident .item-icon {
+  width: 56px;
+  height: 56px;
+}
+.build-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.26fr) minmax(340px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.build-preview {
+  position: sticky;
+  top: 82px;
+  max-height: calc(100dvh - 98px);
+  overflow: auto;
+  gap: 12px;
+}
+.build-bonuses {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  font-size: 13px;
+}
+.build-bonuses .build-bonus {
+  min-height: 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.build-stat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(58px, 19%));
+  gap: 6px;
+  align-items: center;
+  padding: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.build-stat > :nth-child(n + 2) {
+  text-align: right;
+}
+.build-stat > :nth-child(2) {
+  color: #99b2b7;
+}
+.build-stat-head {
+  padding-bottom: 7px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--accent);
+}
+.build-up {
+  color: var(--accent);
+}
+.build-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 12px;
+}
+.build-choice > .item-icon {
+  width: 50px;
+  height: 50px;
+}
+.build-choice > span:last-child {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.build-choice > span > span {
+  font-size: 13px;
+  color: #bee1d8;
+}
+.build-gear-row > button:last-child:not(:only-child) {
+  padding: 6px 10px;
+}
+.build-set {
+  display: block;
+  margin-top: 5px;
+}
+.build-talent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.build-talent select {
+  margin-left: auto;
+}
+.build-card select {
+  max-width: 100%;
+}
+.build-card summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.build-card details p {
+  margin-top: 8px;
+}
+@container (max-width: 760px) {
+  .build-layout {
+    grid-template-columns: 1fr;
+  }
+  .build-preview {
+    position: static;
+    max-height: none;
+  }
+  .calculator .build-card {
+    padding: 15px;
+  }
+}
+@container (max-width: 480px) {
+  .build-actions input {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .build-stat {
+    font-size: 12px;
+  }
+  .build-card .goal-level-control {
+    flex-wrap: wrap;
+  }
+}
+
+.artifact-fields,
+.artifact-totals,
+.artifact-rolls,
+.artifact-roll {
+  display: grid;
+  gap: 10px;
+}
+.artifact-fields {
+  grid-template-columns: repeat(3, minmax(96px, 1fr)) minmax(210px, 2fr);
+}
+.artifact-fields label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.artifact-fields select,
+.artifact-roll select {
+  width: 100%;
+  min-width: 0;
+}
+.artifact-copy {
+  margin-top: 10px;
+  color: var(--muted);
+}
+.goal-picker .build-ident strong:last-child.build-up {
+  margin-left: auto;
+  text-align: right;
+}
+.artifact-summary {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: #101e24;
+  border-radius: 10px;
+}
+.artifact-summary .build-bar {
+  justify-content: space-between;
+}
+.artifact-totals {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  font-size: 13px;
+  color: var(--muted);
+}
+.artifact-totals:not(:empty) {
+  margin-top: 8px;
+}
+.artifact-totals b {
+  color: var(--accent);
+}
+.artifact-roll {
+  grid-template-columns: 128px minmax(170px, 1fr) minmax(306px, 1.35fr);
+  align-items: center;
+}
+.artifact-roll > span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.artifact-roll > span b {
+  display: inline-block;
+  width: 34px;
+  color: var(--text);
+}
+.artifact-tiers {
+  display: flex;
+  gap: 6px;
+}
+.artifact-tiers button {
+  flex: 1;
+  padding: 9px 3px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.artifact-tiers button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: #24433f;
+  color: var(--accent);
+}
+.artifact-footer {
+  position: sticky;
+  bottom: -18px;
+  padding: 12px 0 16px;
+  background: #142329;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+.artifact-footer .build-primary {
+  margin-left: auto;
+}
+@media (max-width: 740px) {
+  .artifact-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .artifact-roll {
+    grid-template-columns: 108px minmax(0, 1fr);
+  }
+  .artifact-tiers:not(:empty) {
+    grid-column: 1/-1;
+  }
+  .artifact-roll > span b {
+    width: 28px;
+  }
+  .artifact-footer {
+    gap: 5px;
+  }
+  .artifact-footer button {
+    font-size: 13px;
+    padding: 7px;
+  }
+}
+
+.traveler-bonuses > div {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.traveler-bonuses label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.traveler-bonuses button {font-size: 13px; padding: 6px 10px;}

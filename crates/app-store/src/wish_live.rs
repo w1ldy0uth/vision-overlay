@@ -232,7 +232,13 @@ impl Store {
         if sync["status"] != "synced" {
             return Ok(false);
         }
-        let supported:i64=sqlx::query_scalar("SELECT count(*) FROM events WHERE capture_id=? AND source_sequence=1 AND json_extract(event_json,'$.payload.configuration.wish_tracking')=1").bind(c.capture_id).fetch_one(&mut self.connection).await?;
+        // The 7.3 login is supported, but live wish responses are not verified yet.
+        let supported:i64=sqlx::query_scalar(
+            "SELECT count(*) FROM events WHERE capture_id=?1 AND source_sequence=1
+             AND json_extract(event_json,'$.payload.configuration.wish_tracking')=1
+             AND NOT EXISTS (SELECT 1 FROM events WHERE capture_id=?1 AND epoch=?2
+                 AND kind='identity.confirmed' AND json_extract(event_json,'$.payload.evidence.protocol_version')='7.3')"
+        ).bind(c.capture_id).bind(c.epoch).fetch_one(&mut self.connection).await?;
         Ok(supported == 1)
     }
     pub async fn wish_live_rows(&mut self, profile: &str) -> Result<Vec<Value>> {

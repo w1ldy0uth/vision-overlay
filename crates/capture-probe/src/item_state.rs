@@ -1,7 +1,9 @@
 //! Non-stackable equipment and furniture updates, keyed by exact GUID.
 use crate::{
     inventory,
-    material_state::{parse_deletions, parse_updates},
+    material_state::{
+        ITEM_CHANGE_73, ITEM_DELETE_73, parse_deletions, parse_updates, parse_updates_73,
+    },
 };
 use auto_artifactarium::r#gen::protos::Item;
 use serde_json::{Value, json};
@@ -32,40 +34,63 @@ impl State {
         if !incoming || !self.ready || !matches!(command, 7608 | 24980) {
             return Ok(Vec::new());
         }
-        let mut changes = Vec::new();
         if command == 7608 {
-            let updates = parse_updates(body)?;
-            for item in &updates {
-                if let Some(old) = self.items.get(&item.guid.to_string()) {
-                    anyhow::ensure!(
-                        old["item_id"] == item.item_id && !item.has_material(),
-                        "Item identity changed"
-                    );
-                }
+            return self.update(parse_updates(body)?);
+        }
+        self.delete(command, body)
+    }
+    fn delete(&mut self, command: u16, body: &[u8]) -> anyhow::Result<Vec<Value>> {
+        let mut changes = Vec::new();
+        let mut guids: Vec<_> = parse_deletions(command, body)?.into_iter().collect();
+        guids.sort_unstable();
+        for guid in guids {
+            if let Some(previous) = self.items.remove(&guid.to_string()) {
+                changes.push(json!({"guid":guid.to_string(),"item_id":previous["item_id"],"removed":true,"new_entry":false,"previous":previous,"item":null}));
             }
-            for item in updates
-                .iter()
-                .filter(|item| !item.has_material() && item.item_id > 0 && item.guid > 0)
-            {
-                let row = inventory::non_materials(std::slice::from_ref(item)).remove(0);
-                let guid = item.guid.to_string();
-                if self.items.get(&guid) == Some(&row) {
-                    continue;
-                }
-                if let Some(old) = self.items.get(&guid) {
-                    anyhow::ensure!(old["item_id"] == item.item_id, "Item identity changed");
-                }
-                let previous = self.items.insert(guid.clone(), row.clone());
-                changes.push(json!({"guid":guid,"item_id":item.item_id,"removed":false,"new_entry":previous.is_none(),"previous":previous,"item":row}));
+        }
+        Ok(changes)
+    }
+
+    pub fn apply_73(
+        &mut self,
+        incoming: bool,
+        command: u16,
+        body: &[u8],
+    ) -> anyhow::Result<Vec<Value>> {
+        if !incoming || !self.ready {
+            return Ok(vec![]);
+        }
+        match command {
+            ITEM_CHANGE_73 => self.update(parse_updates_73(body)?),
+            ITEM_DELETE_73 => self.delete(command, body),
+            _ => Ok(vec![]),
+        }
+    }
+
+    fn update(&mut self, updates: Vec<Item>) -> anyhow::Result<Vec<Value>> {
+        let mut changes = Vec::new();
+        for item in &updates {
+            if let Some(old) = self.items.get(&item.guid.to_string()) {
+                anyhow::ensure!(
+                    old["item_id"] == item.item_id && !item.has_material(),
+                    "Item identity changed"
+                );
             }
-        } else {
-            let mut guids: Vec<_> = parse_deletions(body)?.into_iter().collect();
-            guids.sort_unstable();
-            for guid in guids {
-                if let Some(previous) = self.items.remove(&guid.to_string()) {
-                    changes.push(json!({"guid":guid.to_string(),"item_id":previous["item_id"],"removed":true,"new_entry":false,"previous":previous,"item":null}));
-                }
+        }
+        for item in updates
+            .iter()
+            .filter(|item| !item.has_material() && item.item_id > 0 && item.guid > 0)
+        {
+            let row = inventory::non_materials(std::slice::from_ref(item)).remove(0);
+            let guid = item.guid.to_string();
+            if self.items.get(&guid) == Some(&row) {
+                continue;
             }
+            if let Some(old) = self.items.get(&guid) {
+                anyhow::ensure!(old["item_id"] == item.item_id, "Item identity changed");
+            }
+            let previous = self.items.insert(guid.clone(), row.clone());
+            changes.push(json!({"guid":guid,"item_id":item.item_id,"removed":false,"new_entry":previous.is_none(),"previous":previous,"item":row}));
         }
         Ok(changes)
     }

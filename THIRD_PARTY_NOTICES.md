@@ -1,3 +1,5 @@
+[English](THIRD_PARTY_NOTICES.md) · [Русский](THIRD_PARTY_NOTICES.ru.md)
+
 # Third-party code and data
 
 Vision Overlay's original code is distributed under Apache-2.0. This does not

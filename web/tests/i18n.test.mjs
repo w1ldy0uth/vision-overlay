@@ -16,6 +16,9 @@ test("English preserves interpolation, spacing, and verified game names", async 
     assert.equal(i18n.tr(" · нужно ещё {0} ", 7), " · 7 more needed ");
     const gameName = { item: "Семена одуванчика", unlocalized: "Player-written signature", count: 4 };
     await i18n.loadGameLanguage();
+    assert.deepEqual(i18n.localizeGameData([
+      "Анастасия", "Даника", "Серебряный рассвет", "Вешнее половодье", "Эпохальное пришествие",
+    ]), ["Anastasya", "Danica", "Silverdawn", "Torrents of Spring", "Epochal Advent"]);
     assert.deepEqual(i18n.localizeGameData(gameName), {
       item: "Dandelion Seed", unlocalized: "Player-written signature", count: 4,
     });

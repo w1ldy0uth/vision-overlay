@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { get, type ProfileData } from "./api";
 import { allocateGoals } from "./allocation.mjs";
-import { uiLocale } from "./i18n.mjs";
+import { language, uiLocale } from "./i18n.mjs";
 import { plannerGoalsUrl, plannerPresetStorageKey } from "./planner-presets";
 
 export const MAX_TRACKED_RESOURCES = 5;
@@ -30,6 +30,17 @@ export function useTrackedResources(profile: string, preset: string) {
       return [];
     }
   }, [stored]);
+}
+
+export function removePresetTracking(profile: string, deleted: string, promoted?: string) {
+  localStorage.removeItem(trackedKey(profile, deleted));
+  if (promoted) {
+    const key = trackedKey(profile, promoted);
+    const tracked = localStorage.getItem(key);
+    if (tracked) localStorage.setItem(trackedKey(profile, "default"), tracked);
+    localStorage.removeItem(key);
+  }
+  window.dispatchEvent(new Event(PLANNER_SELECTION_CHANGED));
 }
 
 export function setTrackedResources(profile: string, preset: string, ids: number[]) {
@@ -133,7 +144,7 @@ export function useResourceHud({
     const entries: HudRow[] = JSON.parse(payload);
     const icons = entries.map(row => row.icon ? iconBitmap(row.icon, catalogVersion) : undefined);
     let current = true;
-    const publish = (rows: HudRow[]) => view.postMessage({ type: "resource-hud", rows });
+    const publish = (rows: HudRow[]) => view.postMessage({ type: "resource-hud", rows, language });
     const resolved = () => entries.map(({ label, count }, index) => ({ label, count, icon: icons[index]?.pixels }));
     publish(resolved());
     for (const icon of icons) {

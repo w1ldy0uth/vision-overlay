@@ -41,8 +41,9 @@ $installFiles = @(
         $to = if ($path -eq 'portable.json') { 'installed.json' } else { $path }
         $target = Join-Path $stage $to
         New-Item -ItemType Directory -Path (Split-Path $target) -Force | Out-Null
-        if ($path -eq 'README.txt') {
-            Copy-Item -LiteralPath (Join-Path $repo 'packaging/installer/README.ru.txt') -Destination $target
+        if ($path -in 'README.txt','README.md','README.ru.md') {
+            $readme = if ($path -eq 'README.ru.md') { 'README.ru.md' } else { 'README.md' }
+            Copy-Item -LiteralPath (Join-Path $repo "packaging/installer/$readme") -Destination $target
         } else { Copy-Item -LiteralPath $from -Destination $target }
         @{path=$to;bytes=(Get-Item -LiteralPath $target).Length;sha256=(Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant()}
     }

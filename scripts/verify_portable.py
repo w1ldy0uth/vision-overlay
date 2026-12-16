@@ -73,6 +73,9 @@ def verify(archive, output, headless=False):
     dispatch = root / "components/reference/gi.json"
     assert hashlib.sha256(dispatch.read_bytes()).hexdigest() == "e0e1fcbfb6aa5d727367a60574b7688a4da14abe12c5a3bdad3a7fc87c694d18"
     assert (root / "licenses/Irminsul-LICENSE.txt").is_file()
+    for doc in ("README.md", "README.ru.md", "licenses/THIRD_PARTY_NOTICES.md", "licenses/THIRD_PARTY_NOTICES.ru.md"):
+        assert (root / doc).is_file(), doc
+    assert (root / "README.txt").read_bytes() == (root / "README.md").read_bytes()
     env = {**os.environ, "PATH": str(Path(os.environ["WINDIR"]) / "System32")}
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)

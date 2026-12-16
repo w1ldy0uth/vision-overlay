@@ -3,6 +3,8 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub const ACHIEVEMENT_SNAPSHOT_73: u16 = 23781;
+
 #[derive(Default)]
 pub struct State {
     ready: bool,
@@ -23,6 +25,26 @@ impl State {
         }
         let rows =
             crate::achievement_research::parse_records(body, if command == 4164 { 9 } else { 13 })?;
+        self.apply_rows(command, command == 4164, rows)
+    }
+
+    pub fn apply_73(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        if command != ACHIEVEMENT_SNAPSHOT_73 {
+            return Ok(vec![]);
+        }
+        self.apply_rows(
+            command,
+            true,
+            crate::achievement_research::parse_records_73(body)?,
+        )
+    }
+
+    fn apply_rows(
+        &mut self,
+        command: u16,
+        baseline: bool,
+        rows: Vec<Value>,
+    ) -> Result<Vec<(&'static str, Value)>> {
         for row in &rows {
             ensure!(
                 row["status_code"]
@@ -44,7 +66,7 @@ impl State {
                 "Invalid achievement progress"
             );
         }
-        if command == 4164 {
+        if baseline {
             self.records = rows
                 .iter()
                 .map(|r| (r["achievement_id"].as_u64().unwrap(), r.clone()))
@@ -89,6 +111,37 @@ impl State {
 mod tests {
     use super::*;
     use protobuf::CodedOutputStream;
+    #[test]
+    fn protocol_73_uses_the_new_snapshot_record_fields() {
+        let mut record = Vec::new();
+        {
+            let mut out = CodedOutputStream::vec(&mut record);
+            for (field, value) in [(11, 82040), (6, 1), (12, 3), (3, 5)] {
+                out.write_uint32(field, value).unwrap();
+            }
+            out.flush().unwrap();
+        }
+        let mut bytes = Vec::new();
+        {
+            let mut out = CodedOutputStream::vec(&mut bytes);
+            out.write_bytes(10, &record).unwrap();
+            out.flush().unwrap();
+        }
+        let mut state = State::default();
+        assert!(
+            state
+                .apply(true, ACHIEVEMENT_SNAPSHOT_73, &bytes)
+                .unwrap()
+                .is_empty()
+        );
+        let events = state.apply_73(ACHIEVEMENT_SNAPSHOT_73, &bytes).unwrap();
+        let row = &events[0].1["records"][0];
+        assert_eq!(events[0].0, "achievement_snapshot");
+        assert_eq!(row["achievement_id"], 82040);
+        assert_eq!(row["current_progress"], 3);
+        assert_eq!(row["total_progress"], 5);
+    }
+
     fn message(field: u32, rows: &[(u32, u32, Option<u32>, u32)]) -> Vec<u8> {
         let mut bytes = vec![];
         {

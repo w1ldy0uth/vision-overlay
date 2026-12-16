@@ -1,53 +1,33 @@
-# Данные, обновление и удаление
+[English](MAINTENANCE.md) · [Русский](MAINTENANCE.ru.md)
 
-Файлы программы находятся в `%ProgramFiles%\Vision Overlay`. БД, настройки, профили,
-справочники, кеш, журналы и захваты хранятся в `%LOCALAPPDATA%\VisionOverlay`.
-Папку данных можно открыть из меню трея.
+# Data, updates and removal
 
-## Резервная копия
+Setup installs the application in `%ProgramFiles%\Vision Overlay` by default. The database, settings, profiles, catalogs, cache, logs and captures live in `%LOCALAPPDATA%\VisionOverlay`. Use the tray menu to open that folder. The portable edition uses `data` next to the executable.
 
-Используйте «Настройки → Резервные копии»: ручное создание позволяет выбрать путь,
-восстановление проверяет формат .visionbackup. Не копируйте работающий SQLite-файл
-отдельно от WAL. Диагностический ZIP не предназначен для восстановления.
+## Backups
 
-## Переход с portable
+Open **Settings → Backups**. Choose a destination for a manual backup. Restore validates the `.visionbackup` format. Never copy a running SQLite database separately from its write-ahead log (WAL). A diagnostic ZIP cannot restore your data.
 
-Закройте игру, дождитесь окончания захвата и закройте старый сервер через меню трея.
-Установите новую версию и выберите прежний `portable.json` при первом запуске.
-Перенос копирует пользовательские данные. Если у portable был настроен автозахват,
-подтвердите UAC от имени того же пользователя Windows для переключения задачи.
-Проверьте профиль и первое live-событие перед удалением старой папки.
+## Migrating from portable
 
-## Обновление и удаление
+Exit the game, wait for capture to finish and close the old server from the tray menu. Install the new version. On first launch, select the old `portable.json` to copy your user data. If automatic capture was enabled, approve UAC as the same Windows user to switch the scheduled task. Check your profile and the first live event before deleting the old folder.
 
-Выберите «Проверить обновления» в меню трея. Приложение сравнит версии GitHub
-Releases и проверит SHA‑256 скачанного установщика. Закройте игру и дождитесь окончания
-захвата перед обновлением. Приложение остановит сервер, сохранит копию базы в
-`updates`, запустит установщик с UAC и снова откроется после установки.
+## Updating and uninstalling
 
-Удалить приложение можно через список установленных программ Windows. Закройте
-игру и Vision Overlay перед удалением. Папка данных и ручные резервные копии
-сохраняются.
+Choose **Check for updates** from the tray menu. The installed app compares versions on GitHub Releases and verifies the downloaded installer's SHA-256 hash. Exit the game and wait for capture to finish before updating. Vision Overlay stops the server, saves a database copy under `updates`, starts Setup with UAC and reopens after installation.
 
-## Хранение и совместимость
+To uninstall, close the game and Vision Overlay, then use Windows Installed apps. The user data directory and manual backups remain available.
 
-Сохраняются три точки восстановления на профиль; raw ограничен кольцевым бюджетом.
-Вытесненные raw-сегменты восстановить нельзя. Предпросмотр очистки и защищённые
-данные доступны в «Настройки → Хранение данных». Ручные копии автоматически не ротируются.
+For the portable edition, follow the [portable update instructions](../packaging/README.md).
 
-Новая схема БД отвергается старой версией приложения. Используйте штатное
-восстановление копии. После патча игры может требоваться совместимый релиз декодера.
+## Retention and compatibility
 
-## Расписания эндгейма
+The app keeps three restore points per profile. Raw recordings use a ring buffer with a storage limit. Evicted segments cannot be recovered. **Settings → Data retention** shows a cleanup preview and protected data. The app does not rotate manual backups.
 
-Сервер проверяет общий пакет расписаний Бездны, Театра и Натиска на GitHub
-при запуске и раз в 15 минут. Подтверждённые данные сохраняются в
-`data/endgame-last-good.json`. Если источник недоступен, используется
-последний проверенный пакет или данные из сборки.
+Older versions reject newer database schemas. Use the built-in restore feature with a compatible backup. A game patch may require a compatible decoder release.
 
-Для публикации расписания обновите `web/public/endgame/schedules.json`
-в ветке `main` и увеличьте `revision`. Храните текущий и подготовленный
-следующий цикл в порядке начала. Ошибочную публикацию можно заменить
-предыдущим содержимым с новой ревизией. Для пользователей такое обновление
-не требует нового выпуска. Смена уже загруженного цикла происходит по
-времени игрового региона, даже если вкладка осталась открыта.
+## Endgame schedules
+
+At startup and every 15 minutes, the server checks GitHub for a shared schedule bundle for Spiral Abyss, Imaginarium Theater and Stygian Onslaught. It saves validated data as `endgame-last-good.json` in the data directory. When the source is unavailable, the server uses the last verified bundle or the bundled schedule.
+
+To publish a schedule, update `web/public/endgame/schedules.json` on `main` and increment `revision`. Keep the current and upcoming cycles in start-time order. To correct a bad update, republish the previous contents with a higher revision. Schedule updates do not require a new application release. Loaded cycles switch according to the game region's clock even while the page remains open.

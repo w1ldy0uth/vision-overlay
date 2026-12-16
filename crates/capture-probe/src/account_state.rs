@@ -1,8 +1,16 @@
 //! Verified account-owned profile and saved-team state. Social UID never selects an account.
+use crate::{onslaught::ACTIVITY_73, player_research::SOCIAL_73};
 use anyhow::{Context, Result, ensure};
-use protobuf::{CodedInputStream, CodedOutputStream};
+use auto_artifactarium::{AVATAR_DATA_NOTIFY_73, LOGIN_RESPONSE_73};
+use protobuf::CodedInputStream;
+#[cfg(test)]
+use protobuf::CodedOutputStream;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+const TEAM_MEMBERS_73: u16 = 3972;
+const TEAM_NAME_73: u16 = 5430;
+const TEAM_SWITCH_73: u16 = 21023;
 
 #[derive(Default)]
 pub struct State {
@@ -16,8 +24,43 @@ impl State {
         *self = Self::default();
     }
     pub fn apply(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        if !matches!(
+            command,
+            27808
+                | 23766
+                | 9233
+                | crate::onslaught::EXALTED_RESPONSE
+                | 7193
+                | 22660
+                | 20143
+                | 27798
+                | 29481
+                | 8831
+        ) {
+            return Ok(vec![]);
+        }
+        self.apply_verified(command, body)
+    }
+
+    pub fn apply_73(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        if !matches!(
+            command,
+            LOGIN_RESPONSE_73
+                | SOCIAL_73
+                | ACTIVITY_73
+                | AVATAR_DATA_NOTIFY_73
+                | TEAM_NAME_73
+                | TEAM_SWITCH_73
+                | TEAM_MEMBERS_73
+        ) {
+            return Ok(vec![]);
+        }
+        self.apply_verified(command, body)
+    }
+
+    fn apply_verified(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
         let mut out = Vec::new();
-        if command == 27808 {
+        if matches!(command, 27808 | LOGIN_RESPONSE_73) {
             if let Some(v) = crate::player_research::parse(command, body)? {
                 let uid = v["uid"].as_str().context("Missing login UID")?;
                 ensure!(
@@ -28,7 +71,7 @@ impl State {
             }
             return Ok(out);
         }
-        if matches!(command, 23766 | 9233)
+        if matches!(command, 23766 | 9233 | ACTIVITY_73 | SOCIAL_73)
             && let Some(uid) = &self.uid
             && let Ok(Some(snapshot)) = self.onslaught.apply(command, body, uid)
         {
@@ -40,12 +83,12 @@ impl State {
         {
             out.push(("onslaught_exalted_snapshot", snapshot));
         }
-        if matches!(command, 7193 | 22660 | 9233) {
+        if matches!(command, 7193 | 22660 | 9233 | SOCIAL_73) {
             let Some(uid) = &self.uid else { return Ok(out) };
             let previous = self.profile.clone();
             let mut next = previous.clone().unwrap_or_else(|| json!({"uid":uid}));
             if let Some(v) = crate::player_research::parse(command, body)? {
-                if command == 9233 {
+                if matches!(command, 9233 | SOCIAL_73) {
                     for social in v["social_records"]
                         .as_array()
                         .context("Missing social records")?
@@ -69,6 +112,7 @@ impl State {
                             "show_avatars",
                             "show_name_card_ids",
                             "achievement_count",
+                            "world_level",
                         ] {
                             if !social[field].is_null() {
                                 next[field] = social[field].clone();
@@ -96,12 +140,29 @@ impl State {
                 self.profile = Some(next);
             }
         }
-        if command == 20143 {
-            let parsed = crate::avatar_research::parse_teams(body, &[])?;
+        if matches!(command, 20143 | AVATAR_DATA_NOTIFY_73) {
+            let parsed = if command == AVATAR_DATA_NOTIFY_73 {
+                crate::avatar_research::parse_teams_73(body, &[], 5)?
+            } else {
+                crate::avatar_research::parse_teams(body, &[])?
+            };
+            let active = if command == AVATAR_DATA_NOTIFY_73 {
+                crate::profile_protocol::uint_fields(body, &[15])?
+                    .get(&15)
+                    .copied()
+                    .map(u64::from)
+                    .filter(|id| {
+                        parsed["teams"]
+                            .as_array()
+                            .is_some_and(|list| list.iter().any(|team| team["team_id"] == *id))
+                    })
+            } else {
+                None
+            };
             let mut teams = BTreeMap::new();
             for team in parsed["teams"].as_array().context("Missing teams")? {
                 let mut team = team.clone();
-                team["is_active"] = Value::Null;
+                team["is_active"] = json!(active.map(|id| team["team_id"] == id));
                 teams.insert(team["team_id"].as_u64().unwrap(), team);
             }
             ensure!(!teams.is_empty(), "Missing saved-team baseline");
@@ -110,23 +171,20 @@ impl State {
                 json!({"teams":teams.values().collect::<Vec<_>>(),"command_id":command}),
             ));
             self.teams = Some(teams);
-        } else if matches!(command, 27798 | 29481 | 8831) {
+        } else if matches!(
+            command,
+            27798 | 29481 | 8831 | TEAM_NAME_73 | TEAM_SWITCH_73 | TEAM_MEMBERS_73
+        ) {
             let Some(teams) = &mut self.teams else {
                 return Ok(out);
             };
             let mut next = teams.clone();
-            if command == 29481 {
-                let mut remapped = Vec::new();
-                {
-                    let mut writer = CodedOutputStream::vec(&mut remapped);
-                    for (field, entry) in crate::profile_protocol::nested(body)? {
-                        if field == 15 {
-                            writer.write_bytes(5, &entry)?;
-                        }
-                    }
-                    writer.flush()?;
-                }
-                let parsed = crate::avatar_research::parse_teams(&remapped, &[])?;
+            if matches!(command, 29481 | TEAM_MEMBERS_73) {
+                let parsed = if command == TEAM_MEMBERS_73 {
+                    crate::avatar_research::parse_teams_73(body, &[], 9)?
+                } else {
+                    crate::avatar_research::parse_teams_72(body, &[], 15)?
+                };
                 for team in parsed["teams"].as_array().unwrap() {
                     let id = team["team_id"].as_u64().unwrap();
                     let old = next.get(&id).context("Unknown team slot")?;
@@ -137,16 +195,22 @@ impl State {
             } else {
                 ensure!(body.len() <= 65536, "Team update too large");
                 let mut input = CodedInputStream::from_bytes(body);
+                let (id_field, name_field) = match command {
+                    8831 => (2, None),
+                    TEAM_SWITCH_73 => (15, None),
+                    TEAM_NAME_73 => (13, Some(15)),
+                    _ => (8, Some(13)),
+                };
                 let mut id = None;
                 let mut name = None;
                 let mut count = 0;
                 while let Some(tag) = input.read_raw_tag_or_eof()? {
                     count += 1;
                     ensure!(count <= 128, "Too many team fields");
-                    if tag >> 3 == if command == 8831 { 2 } else { 8 } {
+                    if tag >> 3 == id_field {
                         ensure!(tag & 7 == 0 && id.is_none(), "Invalid team ID");
                         id = Some(u64::from(input.read_uint32()?));
-                    } else if command == 27798 && tag >> 3 == 13 {
+                    } else if name_field == Some(tag >> 3) {
                         ensure!(tag & 7 == 2 && name.is_none(), "Invalid team name");
                         let text = input.read_string()?;
                         ensure!(text.len() <= 4096, "Team name too long");
@@ -157,7 +221,7 @@ impl State {
                 }
                 let id = id.context("Missing team ID")?;
                 ensure!(next.contains_key(&id), "Unknown team slot");
-                if command == 8831 {
+                if name_field.is_none() {
                     for (key, team) in &mut next {
                         team["is_active"] = json!(*key == id);
                     }
@@ -193,6 +257,65 @@ mod tests {
             w.flush().unwrap();
         }
         bytes
+    }
+    #[test]
+    fn verified_73_login_filters_foreign_social_and_updates_team_state() {
+        let mut s = State::default();
+        s.apply_73(
+            LOGIN_RESPONSE_73,
+            &wire(|w| w.write_uint32(9, 700000001).unwrap()),
+        )
+        .unwrap();
+        let card = |uid| {
+            wire(|w| {
+                w.write_uint32(1, uid).unwrap();
+                w.write_string(2, "Test").unwrap();
+            })
+        };
+        let social = |uid| wire(|w| w.write_bytes(6, &card(uid)).unwrap());
+        assert!(
+            s.apply_73(SOCIAL_73, &social(700000002))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(s.apply(SOCIAL_73, &social(700000001)).unwrap().is_empty());
+        assert_eq!(
+            s.apply_73(SOCIAL_73, &social(700000001)).unwrap()[0].1["profile"]["nickname"],
+            "Test"
+        );
+        let body = wire(|w| {
+            w.write_uint32(15, 1).unwrap();
+            for id in 1..=2 {
+                let team = wire(|t| {
+                    t.write_uint64(2, 42).unwrap();
+                    t.write_string(15, "A").unwrap();
+                });
+                let entry = wire(|t| {
+                    t.write_uint32(1, id).unwrap();
+                    t.write_bytes(2, &team).unwrap();
+                });
+                w.write_bytes(5, &entry).unwrap();
+            }
+        });
+        let result = s.apply_73(AVATAR_DATA_NOTIFY_73, &body).unwrap();
+        assert_eq!(result[0].1["teams"][0]["is_active"], true);
+        let rename = wire(|w| {
+            w.write_uint32(13, 1).unwrap();
+            w.write_string(15, "B").unwrap();
+        });
+        assert_eq!(
+            s.apply_73(TEAM_NAME_73, &rename).unwrap()[0].1["changes"][0]["team"]["name"],
+            "B"
+        );
+        assert!(s.apply_73(TEAM_NAME_73, &rename).unwrap().is_empty());
+        assert_eq!(
+            s.apply_73(TEAM_SWITCH_73, &[120, 2]).unwrap()[0].1["changes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(s.apply_73(8831, &[16, 1]).unwrap().is_empty());
     }
     #[test]
     fn foreign_social_card_cannot_overwrite_login_or_own_profile() {

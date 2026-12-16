@@ -118,8 +118,8 @@ impl State {
             .copied()
             .context("Equipment slot missing from catalog")
     }
-    pub fn apply(&mut self, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
-        let (avatar, equip, item_id, equip_slot) = parse(body)?;
+    pub fn apply(&mut self, command: u16, body: &[u8]) -> Result<Vec<(&'static str, Value)>> {
+        let (avatar, equip, item_id, equip_slot) = parse(command, body)?;
         let guid = avatar.to_string();
         let Some(target) = self.profiles.get(&guid) else {
             return Ok(vec![]);
@@ -179,7 +179,7 @@ impl State {
         if updates.is_empty() {
             return Ok(vec![]);
         }
-        let result = json!({"command_id":5724,"guid":guid,"avatar_id":target["avatar_id"],"equip_type":equip_slot,"item_id":item_id,"item_guid":incoming,"updates":updates});
+        let result = json!({"command_id":command,"guid":guid,"avatar_id":target["avatar_id"],"equip_type":equip_slot,"item_id":item_id,"item_guid":incoming,"updates":updates});
         for update in &updates {
             self.profiles
                 .get_mut(update["guid"].as_str().unwrap())
@@ -188,7 +188,12 @@ impl State {
         Ok(vec![("equipment_changed", result)])
     }
 }
-fn parse(body: &[u8]) -> Result<(u64, u64, u32, u32)> {
+fn parse(command: u16, body: &[u8]) -> Result<(u64, u64, u32, u32)> {
+    let [item_id, avatar_guid, item_guid, slot_id] = match command {
+        5724 => [9, 10, 11, 12],
+        crate::profile_state::EQUIP_73 => [3, 14, 5, 15],
+        _ => anyhow::bail!("Unknown equipment layout"),
+    };
     ensure!(body.len() <= 65536, "Equipment notification too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut fields = BTreeMap::new();
@@ -197,7 +202,7 @@ fn parse(body: &[u8]) -> Result<(u64, u64, u32, u32)> {
         count += 1;
         ensure!(count <= 256, "Too many equipment fields");
         let field = tag >> 3;
-        if matches!(field, 9..=12) {
+        if [item_id, avatar_guid, item_guid, slot_id].contains(&field) {
             ensure!(
                 tag & 7 == 0 && !fields.contains_key(&field),
                 "Duplicate/invalid equipment field"
@@ -208,13 +213,13 @@ fn parse(body: &[u8]) -> Result<(u64, u64, u32, u32)> {
         }
     }
     let avatar = fields
-        .get(&10)
+        .get(&avatar_guid)
         .copied()
         .filter(|v| *v > 0)
         .context("Missing equipment avatar GUID")?;
-    let equip = fields.get(&11).copied().unwrap_or(0);
-    let id = u32::try_from(fields.get(&9).copied().unwrap_or(0))?;
-    let slot = u32::try_from(fields.get(&12).copied().unwrap_or(0))?;
+    let equip = fields.get(&item_guid).copied().unwrap_or(0);
+    let id = u32::try_from(fields.get(&item_id).copied().unwrap_or(0))?;
+    let slot = u32::try_from(fields.get(&slot_id).copied().unwrap_or(0))?;
     ensure!(
         (1..=6).contains(&slot) && (equip == 0) == (id == 0),
         "Invalid equipment slot/identity"
@@ -261,24 +266,47 @@ mod tests {
         s
     }
     #[test]
+    fn feather_73_round_trip_rejects_mixed_layouts() {
+        let mut s = state();
+        let code = crate::profile_state::EQUIP_73;
+        let remove = [112, 42, 120, 2];
+        assert!(s.apply(5724, &remove).is_err());
+        assert!(s.apply(code, &notify(42, 0, 0, 2)).is_err());
+        assert_eq!(s.apply(code, &remove).unwrap()[0].1["command_id"], code);
+        assert_eq!(s.profiles["42"]["equip_guids"], json!(["101"]));
+        let mut equip = remove.to_vec();
+        {
+            let mut out = CodedOutputStream::vec(&mut equip);
+            out.write_uint32(3, 40524).unwrap();
+            out.write_uint64(5, 201).unwrap();
+            out.flush().unwrap();
+        }
+        assert_eq!(s.apply(code, &equip).unwrap().len(), 1);
+        assert!(s.apply(code, &equip).unwrap().is_empty());
+    }
+    #[test]
     fn weapon_replacement_transfer_and_server_swap_are_exclusive_and_idempotent() {
         let mut s = state();
-        assert_eq!(s.apply(&notify(42, 103, 11402, 6)).unwrap().len(), 1);
-        let transfer = s.apply(&notify(42, 102, 11401, 6)).unwrap();
+        assert_eq!(s.apply(5724, &notify(42, 103, 11402, 6)).unwrap().len(), 1);
+        let transfer = s.apply(5724, &notify(42, 102, 11401, 6)).unwrap();
         assert_eq!(transfer[0].1["updates"].as_array().unwrap().len(), 2);
         assert_eq!(s.profiles["43"]["equip_guids"], json!(["202"]));
-        s.apply(&notify(43, 103, 11402, 6)).unwrap();
+        s.apply(5724, &notify(43, 103, 11402, 6)).unwrap();
         assert_eq!(s.profiles["43"]["equip_guids"], json!(["202", "103"]));
-        assert!(s.apply(&notify(43, 103, 11402, 6)).unwrap().is_empty());
+        assert!(
+            s.apply(5724, &notify(43, 103, 11402, 6))
+                .unwrap()
+                .is_empty()
+        );
     }
     #[test]
     fn artifact_removal_transfer_empty_source_and_all_five_slots() {
         let mut s = state();
-        let removed = s.apply(&notify(42, 0, 0, 2)).unwrap();
+        let removed = s.apply(5724, &notify(42, 0, 0, 2)).unwrap();
         assert!(removed[0].1["item_guid"].is_null());
-        assert!(s.apply(&notify(42, 0, 0, 2)).unwrap().is_empty());
+        assert!(s.apply(5724, &notify(42, 0, 0, 2)).unwrap().is_empty());
         assert_eq!(
-            s.apply(&notify(42, 202, 32524, 2)).unwrap()[0].1["updates"]
+            s.apply(5724, &notify(42, 202, 32524, 2)).unwrap()[0].1["updates"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -289,7 +317,7 @@ mod tests {
             let id = 50000 + slot;
             s.types.insert(id, slot);
             s.item(&json!({"guid":(300+slot).to_string(),"item_id":id,"kind":"artifact"}));
-            s.apply(&notify(42, u64::from(300 + slot), id, slot))
+            s.apply(5724, &notify(42, u64::from(300 + slot), id, slot))
                 .unwrap();
         }
         assert_eq!(s.profiles["42"]["equip_guids"].as_array().unwrap().len(), 6);
@@ -304,12 +332,12 @@ mod tests {
             notify(42, 0, 0, 6),
             notify(42, 202, 11401, 2),
         ] {
-            assert!(s.apply(&body).is_err());
+            assert!(s.apply(5724, &body).is_err());
             assert_eq!(s.profiles, before);
         }
         let mut duplicate = notify(42, 202, 32524, 2);
         duplicate.extend([80, 42]);
-        assert!(s.apply(&duplicate).is_err());
+        assert!(s.apply(5724, &duplicate).is_err());
         assert_eq!(s.profiles, before);
     }
     #[test]
@@ -317,10 +345,14 @@ mod tests {
         let mut s = state();
         s.reset();
         assert_eq!(s.types.get(&40524), Some(&2));
-        assert!(s.apply(&notify(42, 202, 32524, 2)).unwrap().is_empty());
+        assert!(
+            s.apply(5724, &notify(42, 202, 32524, 2))
+                .unwrap()
+                .is_empty()
+        );
         let max = u64::MAX;
         assert_eq!(
-            parse(&notify(max, max - 1, 11517, 6)).unwrap(),
+            parse(5724, &notify(max, max - 1, 11517, 6)).unwrap(),
             (max, max - 1, 11517, 6)
         );
     }

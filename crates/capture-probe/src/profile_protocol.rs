@@ -7,7 +7,12 @@ use std::collections::{BTreeMap, HashSet};
 
 /// Verified 7.2 incoming 6762: avatar GUID 6, partial map<uint32,float> 14.
 /// Entries carry absolute values. An omitted protobuf float is zero, not deletion.
-pub fn fight_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, f64>)> {
+pub fn fight_properties(body: &[u8], command: u16) -> Result<(u64, BTreeMap<u32, f64>)> {
+    let (avatar, map) = match command {
+        6762 => (6, 14),
+        crate::profile_state::FIGHT_73 => (10, 12),
+        _ => anyhow::bail!("Unknown fight property layout"),
+    };
     ensure!(body.len() <= 65536, "Fight property update too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut guid = None;
@@ -17,11 +22,11 @@ pub fn fight_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, f64>)> {
         fields += 1;
         ensure!(fields <= 4096, "Too many fight property fields");
         match tag {
-            48 => {
+            t if t == avatar << 3 => {
                 ensure!(guid.is_none(), "Duplicate fight property GUID");
                 guid = Some(input.read_uint64()?);
             }
-            114 => {
+            t if t == (map << 3 | 2) => {
                 let bytes = input.read_bytes()?;
                 let mut entry = CodedInputStream::from_bytes(&bytes);
                 let mut key = None;
@@ -51,7 +56,7 @@ pub fn fight_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, f64>)> {
             }
             _ => {
                 ensure!(
-                    !matches!(tag >> 3, 6 | 14),
+                    ![avatar, map].contains(&(tag >> 3)),
                     "Invalid fight property wire type"
                 );
                 protobuf::rt::skip_field_for_tag(tag, &mut input)?;
@@ -65,8 +70,13 @@ pub fn fight_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, f64>)> {
     ))
 }
 
-/// Observed 7.2 command 561: GUID field 5, map<uint32,uint64> field 3.
-pub fn character_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, u64>)> {
+/// Only the GUID-bearing notification can attribute absolute stats to a character.
+pub fn character_properties(command: u16, body: &[u8]) -> Result<(u64, BTreeMap<u32, u64>)> {
+    let (avatar, map_field) = match command {
+        561 => (5, 3),
+        crate::profile_state::PROGRESS_73 => (6, 1),
+        _ => anyhow::bail!("Unknown progression layout"),
+    };
     ensure!(body.len() <= 262144, "Character property update too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut guid = None;
@@ -76,11 +86,11 @@ pub fn character_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, u64>)> {
         count += 1;
         ensure!(count <= 4096, "Too many character property fields");
         match tag {
-            40 => {
+            t if t == avatar << 3 => {
                 ensure!(guid.is_none(), "Duplicate character GUID");
                 guid = Some(input.read_uint64()?);
             }
-            26 => {
+            t if t == (map_field << 3 | 2) => {
                 let bytes = input.read_bytes()?;
                 let mut map = CodedInputStream::from_bytes(&bytes);
                 let mut key = None;
@@ -107,7 +117,7 @@ pub fn character_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, u64>)> {
             }
             _ => {
                 ensure!(
-                    !matches!(tag >> 3, 3 | 5),
+                    ![avatar, map_field].contains(&(tag >> 3)),
                     "Invalid character property wire type"
                 );
                 protobuf::rt::skip_field_for_tag(tag, &mut input)?;
@@ -120,8 +130,22 @@ pub fn character_properties(body: &[u8]) -> Result<(u64, BTreeMap<u32, u64>)> {
     Ok((guid, props))
 }
 
-/// Verified 7.2 incoming 22610: old level 3, new level 5, GUID 11, skill 13.
-pub fn talent_change(body: &[u8]) -> Result<(u64, u32, u32, u32)> {
+pub struct TalentChange {
+    pub guid: u64,
+    pub skill: u32,
+    pub previous: u32,
+    pub level: u32,
+    pub depot: Option<u32>,
+}
+
+/// Prefer the notification carrying the skill depot. The 7.3 reply 28366
+/// repeats the same upgrade and must not trigger a second event.
+pub fn talent_change(command: u16, body: &[u8]) -> Result<TalentChange> {
+    let (old, new, avatar, skill, depot) = match command {
+        22610 => (3, 5, 11, 13, None),
+        crate::profile_state::TALENT_73 => (11, 3, 9, 14, Some(12)),
+        _ => anyhow::bail!("Unknown talent layout"),
+    };
     ensure!(body.len() <= 65536, "Talent update too large");
     let mut input = CodedInputStream::from_bytes(body);
     let mut values = BTreeMap::new();
@@ -130,12 +154,12 @@ pub fn talent_change(body: &[u8]) -> Result<(u64, u32, u32, u32)> {
         fields += 1;
         ensure!(fields <= 128, "Too many talent fields");
         let field = tag >> 3;
-        if matches!(field, 3 | 5 | 11 | 13) {
+        if [old, new, avatar, skill].contains(&field) || Some(field) == depot {
             ensure!(
                 tag & 7 == 0 && !values.contains_key(&field),
                 "Invalid or duplicate talent field"
             );
-            let value = if field == 11 {
+            let value = if field == avatar {
                 input.read_uint64()?
             } else {
                 u64::from(input.read_uint32()?)
@@ -146,13 +170,17 @@ pub fn talent_change(body: &[u8]) -> Result<(u64, u32, u32, u32)> {
             protobuf::rt::skip_field_for_tag(tag, &mut input)?;
         }
     }
-    ensure!(values.len() == 4, "Missing talent fields");
-    Ok((
-        values[&11],
-        values[&13] as u32,
-        values[&3] as u32,
-        values[&5] as u32,
-    ))
+    ensure!(
+        values.len() == 4 + usize::from(depot.is_some()),
+        "Missing talent fields"
+    );
+    Ok(TalentChange {
+        guid: values[&avatar],
+        skill: values[&skill] as u32,
+        previous: values[&old] as u32,
+        level: values[&new] as u32,
+        depot: depot.map(|id| values[&id] as u32),
+    })
 }
 
 /// Incoming 3996: activated talent 1, skill depot 7, character GUID 11.

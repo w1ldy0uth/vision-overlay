@@ -8,6 +8,8 @@ use std::{
 #[cfg(windows)]
 mod hud;
 #[cfg(windows)]
+mod notifications;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 mod windows;

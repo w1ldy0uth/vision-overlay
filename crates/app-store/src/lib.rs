@@ -1,5 +1,6 @@
 //! Persistent offline import. No packet capture, network service or live lease here.
 pub mod backup;
+mod builds;
 pub mod core;
 pub mod ingest;
 pub mod legacy;
@@ -24,7 +25,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const DATABASE_SCHEMA_VERSION: i64 = 9;
+pub(crate) const DATABASE_SCHEMA_VERSION: i64 = 10;
 const ADAPTER: &str = "legacy-jsonl-import-v1";
 pub struct Store {
     connection: SqliteConnection,

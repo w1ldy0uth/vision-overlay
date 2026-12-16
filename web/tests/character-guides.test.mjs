@@ -27,7 +27,8 @@ const structure = (blocks, translate) => blocks.map(block => {
 
 test("every Russian guide has an English counterpart with the same sections, list rows and sources", () => {
   const files = markdown(root);
-  assert.equal(files.length, 123);
+  assert.equal(files.length, 125);
+  assert.equal(new Set(files.map(file => file.split("-")[0])).size, files.length, "duplicate guide ID");
   assert.deepEqual(markdown(english), files);
   for (const file of files) {
     const original = readFileSync(new URL(file, root), "utf8");

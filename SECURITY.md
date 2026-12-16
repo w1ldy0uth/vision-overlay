@@ -1,17 +1,15 @@
-# Безопасность и диагностика
+[English](SECURITY.md) · [Русский](SECURITY.ru.md)
 
-API слушает loopback. Приём событий требует локальный collector token;
-управляющие API проверяют Origin и служебный заголовок. Захват вынесен в отдельный
-повышенный компонент. Интерфейс не должен запускаться администратором.
+# Security and diagnostics
 
-Не публикуйте токены, authkey и ссылки авторизации, папку data, SQLite или backup
-целиком, а также непроверенные raw/диагностические архивы. Экспорт маскирует известные
-секреты в текстах, но сохраняет UID/игровые данные. Raw не обезличивается.
-Автоматической отправки нет.
+The API listens on loopback. Event ingestion requires a local collector token. Control endpoints check the request origin and a dedicated header. Capture runs in a separate elevated process. Run the user interface as a regular user.
 
-Если проблема затрагивает секреты или повышение прав, начните с краткого сообщения
-сопровождающему через [профиль GitHub](https://github.com/w1ldy0uth), без секретных данных.
-До согласования канала не передавайте рабочие учётные данные и персональный capture.
+## Reporting a vulnerability
 
-Общие файлы из packaging/public-crypto-material.json — публичные upstream-материалы,
-проверенные по точным SHA256. Это не разрешение публиковать другие ключи.
+If an issue involves secrets or privilege escalation, contact the maintainer through their [GitHub profile](https://github.com/w1ldy0uth) with a brief description that contains no sensitive information. Agree on a private channel before sharing any personal capture data. Keep live credentials private.
+
+## Sharing diagnostics
+
+Never publish tokens, `authkey` values, authorization links, your data folder, complete SQLite databases or backups. Review every diagnostic archive before sharing it. The exporter masks known secrets in text but retains UIDs and game data. Raw captures are not anonymized. The app does not upload diagnostics automatically.
+
+`packaging/public-crypto-material.json` lists shared public upstream files verified by their exact SHA-256 hashes. The exception applies only to those files. Do not publish other keys.

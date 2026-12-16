@@ -99,6 +99,10 @@ message PacketWithItems {
 	repeated Item items = 2;
 }
 
+message PacketWithItems73 {
+    repeated Item items = 14;
+}
+
 message PropValue {
     uint32 type = 1;
     int64 val = 4;
@@ -171,4 +175,8 @@ message AvatarTeam {
 message AvatarDataNotify {
     repeated AvatarInfo avatar_list = 6;
     //map<uint32, AvatarTeam> avatar_team_map = 14;
+}
+
+message AvatarDataNotify73 {
+    repeated AvatarInfo avatar_list = 3;
 }

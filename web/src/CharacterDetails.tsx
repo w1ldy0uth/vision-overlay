@@ -5,6 +5,7 @@ import { ArtifactStatsInline } from "./EquipmentDetails";
 import { equipmentTooltip } from "./equipment-details.mjs";
 import { ItemIcon } from "./InventoryViews";
 import { NextUpgrades } from "./NextUpgrades";
+import {profileStats,displayFlatStat} from "./calculator.mjs";
 import { characterAbilities } from "./character-details.mjs";
 function AbilityHeading({ entry, fallback, children }: any) {
   return (
@@ -21,7 +22,7 @@ function AbilityHeading({ entry, fallback, children }: any) {
     </div>
   );
 }
-const stats = [
+export const stats = [
   [
     tr("Базовые характеристики"),
     [
@@ -62,6 +63,7 @@ export function CharacterDetails({
   openItem,
   referenceOnly = false,
 }: any) {
+  const fight = referenceOnly ? null : profileStats(v,data,catalog);
   const abilities = characterAbilities(v, catalog, { referenceOnly });
   const equipped = (v.equip_guids ?? [])
     .map((guid: string) => {
@@ -202,11 +204,11 @@ export function CharacterDetails({
                   <React.Fragment key={id}>
                     <dt>{label}</dt>
                     <dd>
-                      {v.fight_props?.[id] === undefined
+                      {fight?.[id] === undefined
                         ? "—"
                         : percent
-                          ? `${(v.fight_props[id] * 100).toFixed(1)}%`
-                          : Math.round(v.fight_props[id]).toLocaleString(
+                          ? `${(fight[id] * 100).toFixed(1)}%`
+                          : displayFlatStat(id,fight[id]).toLocaleString(
                               uiLocale,
                             )}
                     </dd>

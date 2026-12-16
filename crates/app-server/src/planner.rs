@@ -41,6 +41,23 @@ pub async fn save_preset(
     let Some(w) = s.writer else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
+    if let Some(delete) = body.get("delete") {
+        let (Some(preset), Some(name)) = (body["id"].as_str(), body["name"].as_str()) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if delete != true {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        return match w
+            .lock()
+            .await
+            .delete_planner_preset(&id, preset, name)
+            .await
+        {
+            Ok(v) => Json(v).into_response(),
+            Err(_) => StatusCode::CONFLICT.into_response(),
+        };
+    }
     match w.lock().await.save_planner_preset(&id, body).await {
         Ok(v) => Json(v).into_response(),
         Err(_) => (StatusCode::CONFLICT, Json(json!({"error":{"message":"Не удалось сохранить пресет. Проверьте, свободно ли название и не достигнут ли лимит пресетов."}}))).into_response(),
@@ -156,6 +173,34 @@ pub(crate) fn valid_reference(goal: &Value, catalog: &Value) -> bool {
                 })
             })
         })
+}
+
+pub async fn builds(State(s): State<ApiState>, Path(id): Path<String>) -> Response {
+    let Some(w) = s.writer else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match w.lock().await.character_builds(&id).await {
+        Ok(v) => Json(v).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+pub async fn save_build(
+    State(s): State<ApiState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !authorized(&s, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(w) = s.writer else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    match w.lock().await.save_character_build(&id, body).await {
+        Ok(v) => Json(v).into_response(),
+        Err(_) => StatusCode::CONFLICT.into_response(),
+    }
 }
 
 #[cfg(test)]
