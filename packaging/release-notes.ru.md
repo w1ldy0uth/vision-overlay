@@ -1,6 +1,9 @@
 [English](release-notes.md) · [Русский](release-notes.ru.md)
 
-## Vision Overlay 1.0.0 для Windows x64
+## Vision Overlay 1.0.1 для Windows x64
+
+- Исправлено распознавание получения персонажей и молитв в формате захвата Genshin Impact 7.3.
+
 
 Первый стабильный выпуск объединяет десктопное приложение, игровой оверлей, отслеживание ресурсов и калькулятор билдов. Для открытия оверлея нажмите **Ctrl+Shift+O** в оконном режиме или режиме «Без рамки».
 
@@ -14,7 +17,7 @@
 
 ### Какую версию скачать
 
-- **Установщик** — `VisionOverlay-1.0.0-windows-x64-setup.exe`. Сначала закройте игру и предыдущий экземпляр программы. Данные хранятся в LocalAppData. [Обновление и перенос](https://github.com/w1ldy0uth/vision-overlay/blob/v1.0.0/guides/MAINTENANCE.ru.md).
-- **Переносимая версия** — `VisionOverlay-1.0.0-windows-x64-portable.zip`. Распакуйте архив в доступную для записи папку и запустите `VisionOverlay.exe`. Данные хранятся в `data` рядом с EXE.
+- **Установщик** — `VisionOverlay-1.0.1-windows-x64-setup.exe`. Сначала закройте игру и предыдущий экземпляр программы. Данные хранятся в LocalAppData. [Обновление и перенос](https://github.com/w1ldy0uth/vision-overlay/blob/v1.0.1/guides/MAINTENANCE.ru.md).
+- **Переносимая версия** — `VisionOverlay-1.0.1-windows-x64-portable.zip`. Распакуйте архив в доступную для записи папку и запустите `VisionOverlay.exe`. Данные хранятся в `data` рядом с EXE.
 
-Перед обновлением создайте резервную копию профилей. Для каждой сборки доступен файл `.sha256`. Исполняемые файлы и скрипты не подписаны. [Первый запуск и диагностика](https://github.com/w1ldy0uth/vision-overlay/blob/v1.0.0/guides/USER_GUIDE.ru.md).
+Перед обновлением создайте резервную копию профилей. Для каждой сборки доступен файл `.sha256`. Исполняемые файлы и скрипты не подписаны. [Первый запуск и диагностика](https://github.com/w1ldy0uth/vision-overlay/blob/v1.0.1/guides/USER_GUIDE.ru.md).
