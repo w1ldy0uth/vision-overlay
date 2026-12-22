@@ -73,6 +73,71 @@ async fn wish_reply_is_a_separate_durable_notification_without_mutating_inventor
 }
 
 #[tokio::test]
+async fn character_acquisition_before_wish_sync_is_immediate_and_accepts_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("acquisition.db"))
+        .await
+        .unwrap();
+    let capture = uuid::Uuid::new_v4().to_string();
+    let mut n = Normalizer::new(&capture).unwrap();
+    let hero = json!({"avatar_id":10000149, "guid":"43", "equip_guids":["44"], "skill_depot_id":14901,
+        "props":{"4001":{"ival":"1"},"1001":{"ival":"0"},"1002":{"ival":"0"}}});
+    let changes = [
+        (
+            "source_config",
+            json!({"mode":"live","decoder_protocol":"auto","wish_tracking":true}),
+        ),
+        (
+            "login_identity",
+            json!({"uid":"711111111","protocol_version":"7.3"}),
+        ),
+        (
+            "character_snapshot",
+            json!({"profiles":[{"guid":"42","avatar_id":10000025}]}),
+        ),
+        (
+            "character_added",
+            json!({"command_id":6704,"avatar_id":10000149,"guid":"43","profile":hero}),
+        ),
+        (
+            "wish_completed",
+            json!({"gacha_type":"301","gacha_id":"4073","results":[{"item_id":4149,"count":1}]}),
+        ),
+        (
+            "character_progress_changed",
+            json!({"command_id":7476,"guid":"43","avatar_id":10000149,
+            "previous":{"level":1,"exp":0,"ascension":0}, "current":{"level":17,"exp":8050,"ascension":0}}),
+        ),
+    ];
+    let now = time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+    for (i, (kind, data)) in changes.into_iter().enumerate() {
+        let row = json!({"schema_version":1,"sequence":i+1,"event":kind,"data":data,
+            "session":if i==0{"0"}else{"1"},"observed_unix_ms":(now+i as i128).to_string()});
+        let events = n.feed(&row, &BTreeMap::new()).unwrap();
+        if kind == "character_added" {
+            assert_eq!(events[0]["kind"], "state.batch");
+            assert!(events[0]["payload"]["operations"][0]["expected"].is_null());
+        }
+        if !events.is_empty() {
+            store.ingest(&capture, events.clone()).await.unwrap();
+            if kind == "character_added" {
+                store.ingest(&capture, events).await.unwrap();
+            }
+        }
+    }
+    let profiles = store.profiles().await.unwrap();
+    let id = profiles[0]["profile_id"].as_str().unwrap();
+    let state = store.state(id).await.unwrap();
+    let list = state["collections"]["characters"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let hero = &list.iter().find(|r| r["entity_key"] == "43").unwrap()["values"];
+    assert_eq!(hero["props"]["4001"]["ival"], "17");
+    assert_eq!(hero["props"]["1001"]["ival"], "8050");
+    assert_eq!(hero["equip_guids"], json!(["44"]));
+    assert_eq!(store.wishes(id).await.unwrap()["hidden_live_count"], 1);
+}
+
+#[tokio::test]
 async fn traveler_sets_are_atomic_persist_across_capture_and_are_profile_isolated() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("traveler.db");

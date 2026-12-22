@@ -25,8 +25,13 @@ pub fn parse(command: u16, body: &[u8]) -> Result<Vec<Value>> {
     normalize(avatars)
 }
 
-/// Verified incoming 3231: exactly one AvatarInfo at field 4.
-pub fn added(body: &[u8]) -> Result<Value> {
+/// One AvatarInfo. Only the enclosing notification changed in 7.3.
+pub fn added(command: u16, body: &[u8]) -> Result<Value> {
+    let avatar_field = match command {
+        3231 => 4,
+        crate::profile_state::ADDED_73 => 11,
+        _ => anyhow::bail!("Unsupported character addition"),
+    };
     use protobuf::CodedInputStream;
     ensure!(
         body.len() <= 262144,
@@ -35,7 +40,7 @@ pub fn added(body: &[u8]) -> Result<Value> {
     let mut input = CodedInputStream::from_bytes(body);
     let mut avatar = None;
     while let Some(tag) = input.read_raw_tag_or_eof()? {
-        if tag >> 3 == 4 {
+        if tag >> 3 == avatar_field {
             ensure!(
                 tag & 7 == 2 && avatar.is_none(),
                 "Invalid or duplicate added character"

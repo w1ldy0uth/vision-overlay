@@ -1,7 +1,14 @@
-//! Protocol 7.2 GachaRsp (6373). Only the actual reward is exported, not bonus items.
+//! GachaRsp for protocols 7.2 and 7.3. Only the primary reward is exported.
 use anyhow::{Context, Result, ensure};
 use protobuf::CodedInputStream;
 use serde_json::{Value, json};
+const WISH_72: u16 = 6373;
+const WISH_73: u16 = 24736;
+
+pub fn matches_response(protocol_73: bool, command: u16) -> bool {
+    command == if protocol_73 { WISH_73 } else { WISH_72 }
+}
+
 fn item(bytes: &[u8]) -> Result<Value> {
     let mut input = CodedInputStream::from_bytes(bytes);
     let (mut id, mut count) = (None, None);
@@ -25,9 +32,12 @@ fn item(bytes: &[u8]) -> Result<Value> {
     Ok(json!({"item_id":id.unwrap(),"count":1}))
 }
 pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
-    if command != 6373 {
-        return Ok(None);
-    }
+    // Protobuf tags include the wire type. The reward's inner ItemParam is unchanged.
+    let (size_tag, banner_tag, type_tag, result_tag, primary_tag) = match command {
+        WISH_72 => (5 << 3, 12 << 3, 13 << 3, (14 << 3) | 2, (9 << 3) | 2),
+        WISH_73 => (12 << 3, 10 << 3, 15 << 3, (13 << 3) | 2, (15 << 3) | 2),
+        _ => return Ok(None),
+    };
     ensure!(body.len() <= 262144, "Oversized wish response");
     let mut input = CodedInputStream::from_bytes(body);
     let (mut count, mut banner, mut kind) = (None, None, None);
@@ -37,19 +47,19 @@ pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
         fields += 1;
         ensure!(fields <= 1024, "Too many wish fields");
         match tag {
-            40 => {
+            t if t == size_tag => {
                 ensure!(count.is_none(), "Duplicate wish size");
                 count = Some(input.read_uint32()?);
             }
-            96 => {
+            t if t == banner_tag => {
                 ensure!(banner.is_none(), "Duplicate wish banner");
                 banner = Some(input.read_uint32()?);
             }
-            104 => {
+            t if t == type_tag => {
                 ensure!(kind.is_none(), "Duplicate wish type");
                 kind = Some(input.read_uint32()?);
             }
-            114 => {
+            t if t == result_tag => {
                 ensure!(results.len() < 10, "Oversized wish batch");
                 let bytes = input.read_bytes()?;
                 let mut reward = CodedInputStream::from_bytes(&bytes);
@@ -58,7 +68,7 @@ pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
                 while let Some(t) = reward.read_raw_tag_or_eof()? {
                     n += 1;
                     ensure!(n <= 128, "Too many reward fields");
-                    if t == 74 {
+                    if t == primary_tag {
                         ensure!(actual.is_none(), "Duplicate primary reward");
                         actual = Some(item(&reward.read_bytes()?)?);
                     } else {
@@ -90,6 +100,26 @@ pub fn parse(command: u16, body: &[u8]) -> Result<Option<Value>> {
 mod tests {
     use super::*;
     use protobuf::CodedOutputStream;
+    #[test]
+    fn character_wish_73_preserves_the_primary_reward_and_checks_version() {
+        // Banner 4073, pool 301, one reward. The card ID differs from the avatar ID.
+        let bytes = [
+            80, 233, 31, 96, 1, 120, 173, 2, 106, 9, 64, 1, 122, 5, 8, 181, 32, 16, 1,
+        ];
+        assert!(matches_response(true, 24736));
+        assert!(!matches_response(false, 24736));
+        assert!(!matches_response(true, 6373));
+        assert!(matches_response(false, 6373));
+        assert_eq!(
+            parse(WISH_73, &bytes).unwrap().unwrap(),
+            json!({"gacha_type":"301","gacha_id":"4073","results":[{"item_id":4149,"count":1}]})
+        );
+        assert!(parse(WISH_73, &bytes[..bytes.len() - 1]).is_err());
+        let mut invalid = bytes;
+        invalid[4] = 10;
+        assert!(parse(WISH_73, &invalid).is_err());
+        assert!(parse(WISH_73, &[]).unwrap().is_none());
+    }
     #[test]
     fn single_and_ten_preserve_primary_order_and_ignore_bonus_rewards() {
         for count in [1, 10] {

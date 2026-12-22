@@ -256,6 +256,33 @@ impl<W: Write> Output<W> {
         Ok(())
     }
 
+    fn profile_change(
+        &mut self,
+        kind: &str,
+        data: Value,
+        labels: &console::Labels,
+        show: bool,
+        avatar_guids: &mut std::collections::HashSet<u64>,
+    ) -> Result<()> {
+        if kind != "character_added" {
+            return self.change(kind, data, labels, show);
+        }
+        let guid = data["guid"]
+            .as_str()
+            .context("Missing new character GUID")?
+            .parse()?;
+        avatar_guids.insert(guid);
+        let baseline = traveler::owned(&data["avatar_id"]).then(|| {
+            json!({"guid":data["guid"], "avatar_id":data["avatar_id"],
+                "current":traveler::subset(&data["profile"]), "command_id":data["command_id"]})
+        });
+        self.change(kind, data, labels, show)?;
+        if let Some(baseline) = baseline {
+            self.emit("traveler_element_baseline", baseline)?;
+        }
+        Ok(())
+    }
+
     fn status(&mut self, state: &str) -> Result<()> {
         self.emit(
             "status",
@@ -775,12 +802,12 @@ async fn capture(
                                     }
                                 }
                             }
-                            if !protocol_73 && args.track_materials && !tracking_health.paused() && incoming && command.command_id==6373
+                            if args.track_materials && !tracking_health.paused() && incoming && wish_state::matches_response(protocol_73, command.command_id)
                                 && let Some(body)=diagnostics::command_body(&command) {
                                 match wish_state::parse(command.command_id,body) {
                                     Ok(Some(data))=>output.change("wish_completed",data,&labels,!replay || args.log_replay_events)?,
                                     Ok(None)=>{},
-                                    Err(_)=>output.emit("wish_tracking_rejected",json!({"command_id":6373,"reason":"unsupported_wish_response"}))?,
+                                    Err(_)=>output.emit("wish_tracking_rejected",json!({"command_id":command.command_id,"reason":"unsupported_wish_response"}))?,
                                 }
                             }
                             if args.research_player && direction.name()=="incoming" && let Some(body)=diagnostics::command_body(&command)
@@ -840,7 +867,7 @@ async fn capture(
                                 ] {
                                     match result {
                                         Ok(events)=>for (kind,data) in events {
-                                            output.change(kind,data,&labels,(!replay || args.simulate_realtime || args.log_replay_events) && kind!="achievement_snapshot")?;
+                                            output.profile_change(kind,data,&labels,(!replay || args.simulate_realtime || args.log_replay_events) && kind!="achievement_snapshot",&mut avatar_guids)?;
                                         },
                                         Err(_)=>output.emit("protocol_update_rejected",json!({"command_id":command.command_id}))?,
                                     }
@@ -867,12 +894,7 @@ async fn capture(
                                 }
                                 match profile_state.apply(direction.name()=="incoming",command.command_id,body) {
                                     Ok(events)=>for (kind,data) in events {
-                                        if kind == "character_added" && let Some(guid)=data["guid"].as_str().and_then(|g|g.parse::<u64>().ok()) {avatar_guids.insert(guid);}
-                                        let traveler_baseline=if kind=="character_added" && traveler::owned(&data["avatar_id"]) {
-                                            Some(json!({"guid":data["guid"],"avatar_id":data["avatar_id"],"current":traveler::subset(&data["profile"]),"command_id":3231}))
-                                        } else {None};
-                                        output.change(kind,data,&labels,!replay || args.simulate_realtime || args.log_replay_events)?;
-                                        if let Some(baseline)=traveler_baseline {output.emit("traveler_element_baseline",baseline)?;}
+                                        output.profile_change(kind,data,&labels,!replay || args.simulate_realtime || args.log_replay_events,&mut avatar_guids)?;
                                     },
                                     Err(error)=>{
                                         profile_state.reset(); account_state.reset(); achievement_state.reset(); material_state.reset(); item_state.reset(); tracking_health.invalid_update();

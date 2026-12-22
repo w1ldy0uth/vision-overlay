@@ -14,6 +14,7 @@ pub const FIGHT_73: u16 = 2799;
 pub const TALENT_73: u16 = 25938;
 pub const PROGRESS_73: u16 = 7476;
 pub const EQUIP_73: u16 = 29234;
+pub const ADDED_73: u16 = 6704;
 const RESIN_CHANGE_73: u16 = 6662;
 
 #[derive(Default)]
@@ -202,6 +203,7 @@ impl State {
                 | RESIN_CHANGE_73
                 | FIGHT_73
                 | EQUIP_73
+                | ADDED_73
                 | TALENT_73
                 | PROGRESS_73
                 | crate::traveler::DEPOT_73
@@ -435,11 +437,11 @@ impl State {
                 json!({"guid":key,"avatar_id":profile["avatar_id"],"talent_id":talent,"skill_depot_id":depot,"previous_count":previous_count,"count":previous_count+1,"previous":previous,"current":profile,"command_id":command}),
             )]);
         }
-        if command == 3231 {
+        if matches!(command, 3231 | ADDED_73) {
             if !self.character_baseline {
                 return Ok(Vec::new());
             }
-            let profile = crate::avatar_research::added(body)?;
+            let profile = crate::avatar_research::added(command, body)?;
             if profile["trial_info_present"] == true {
                 return Ok(Vec::new());
             }
@@ -898,6 +900,9 @@ mod tests {
         bytes
     }
     fn addition(guid: u64, id: u32, trial: bool) -> Vec<u8> {
+        addition_at(4, guid, id, trial)
+    }
+    fn addition_at(field: u32, guid: u64, id: u32, trial: bool) -> Vec<u8> {
         use auto_artifactarium::r#gen::protos::AvatarInfo;
         let mut avatar = AvatarInfo::new();
         avatar.avatar_id = id;
@@ -922,7 +927,7 @@ mod tests {
         let mut bytes = Vec::new();
         {
             let mut out = CodedOutputStream::vec(&mut bytes);
-            out.write_bytes(4, &avatar.write_to_bytes().unwrap())
+            out.write_bytes(field, &avatar.write_to_bytes().unwrap())
                 .unwrap();
             out.flush().unwrap();
         }
@@ -1156,6 +1161,48 @@ mod tests {
             6
         );
     }
+    #[test]
+    fn acquisition_73_initializes_immediate_progress_and_rejects_cross_version_or_trial() {
+        let mut state = State::default();
+        let body = addition_at(11, 42, 10000149, false);
+        assert!(state.apply_player_73(ADDED_73, &body).unwrap().is_empty());
+        state.snapshot(&[json!({"guid":"22","avatar_id":10000025})]);
+        assert!(state.apply(true, ADDED_73, &body).unwrap().is_empty());
+        assert!(state.apply_player_73(3231, &body).unwrap().is_empty());
+        assert!(
+            state
+                .apply_player_73(ADDED_73, &addition(42, 10000149, false))
+                .is_err()
+        );
+        assert!(
+            state
+                .apply_player_73(ADDED_73, &[body.clone(), body.clone()].concat())
+                .is_err()
+        );
+        assert!(
+            state
+                .apply_player_73(ADDED_73, &addition_at(11, 42, 10000149, true))
+                .unwrap()
+                .is_empty()
+        );
+        let events = state.apply_player_73(ADDED_73, &body).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, "character_added");
+        assert_eq!(events[0].1["profile"]["avatar_id"], 10000149);
+        assert_eq!(events[0].1["command_id"], 6704);
+        let levels = progress_at(6, 1, 42, &[(4001, 17), (1001, 8050)]);
+        let changes = state.apply_player_73(PROGRESS_73, &levels).unwrap();
+        assert_eq!(changes[0].1["previous"]["level"], 1);
+        assert_eq!(changes[0].1["current"]["level"], 17);
+        assert!(state.apply_player_73(ADDED_73, &body).unwrap().is_empty());
+        assert_eq!(state.characters["42"]["exp"], 8050);
+        assert!(
+            state
+                .apply_player_73(ADDED_73, &addition_at(11, 43, 10000149, false))
+                .is_err()
+        );
+    }
+
     #[test]
     fn character_addition_requires_baseline_is_idempotent_and_initializes_all_tracking() {
         let body = addition(u64::MAX, 10000025, false);

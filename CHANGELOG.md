@@ -2,6 +2,10 @@
 
 # Changelog
 
+## 1.0.1
+
+- Fixed character acquisition and wish detection in the Genshin Impact 7.3 capture format. Character progress and equipment now remain linked after acquisition.
+
 ## 1.0.0
 
 - Updated capture and the game catalog for Genshin Impact 7.3. Added guides for Anastasya and Danica.
