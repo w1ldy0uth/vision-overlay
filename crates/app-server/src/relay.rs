@@ -162,6 +162,9 @@ impl Normalizer {
             if let Some(value) = data.get("wish_tracking") {
                 configuration["wish_tracking"] = value.clone();
             }
+            if let Some(value) = data.get("body_codec_status") {
+                configuration["body_codec_status"] = value.clone();
+            }
             return Ok(vec![self.event(
                 raw,
                 "capture.opened",

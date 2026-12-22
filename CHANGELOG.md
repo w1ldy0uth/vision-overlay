@@ -2,6 +2,10 @@
 
 # Changelog
 
+## 1.0.1a
+
+- Allow configuring capture for any Genshin Impact executable. Report compressed-message decoder availability in capture settings. Native decoding still requires a verified client.
+
 ## 1.0.1
 
 - Fixed character acquisition and wish detection in the Genshin Impact 7.3 capture format. Character progress and equipment now remain linked after acquisition.

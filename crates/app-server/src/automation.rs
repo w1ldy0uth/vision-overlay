@@ -3,9 +3,42 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    io::{BufRead, Read},
     path::Path,
     time::{Duration, SystemTime},
 };
+
+// Only read the first record of a capture directory created by the watcher.
+fn codec_status(root: &Path, name: &str) -> Option<String> {
+    let parts: Vec<_> = name.split('-').collect();
+    if parts.len() != 4
+        || parts[0] != "realtime"
+        || parts[1].len() != 8
+        || parts[2].len() != 6
+        || parts[3].len() != 8
+        || !parts[1]
+            .bytes()
+            .chain(parts[2].bytes())
+            .all(|b| b.is_ascii_digit())
+        || !parts[3].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let file = std::fs::File::open(root.join(name).join("capture.jsonl")).ok()?;
+    let mut line = String::new();
+    std::io::BufReader::new(file)
+        .take(16_384)
+        .read_line(&mut line)
+        .ok()?;
+    let record: Value = serde_json::from_str(line.trim_start_matches('\u{feff}')).ok()?;
+    if record["event"] != "source_config" {
+        return None;
+    }
+    match record["data"]["body_codec_status"].as_str()? {
+        state @ ("ready" | "unavailable" | "not_configured") => Some(state.into()),
+        _ => None,
+    }
+}
 pub fn status(dir: Option<&Path>) -> Value {
     let Some(dir) = dir else {
         return json!({"configured":false,"enabled":false,"watcher_alive":false,"state":"not_configured"});
@@ -33,7 +66,13 @@ pub fn status(dir: Option<&Path>) -> Value {
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .unwrap_or(Value::Null);
     let alive = recent && data["schema_version"] == 1 && data["state"] != "disabled";
+    let body_codec_status = dir.parent().and_then(|root| {
+        data["run_directory"]
+            .as_str()
+            .and_then(|name| codec_status(root, name))
+    });
     json!({"configured":configured,"enabled":enabled,"watcher_alive":alive,
+        "body_codec_status":body_codec_status,
         "state":if !enabled {if configured{"disabled"}else{"not_configured"}}else if !alive{"watcher_unavailable"}else{data["state"].as_str().unwrap_or("unknown")},
         "updated_at":data["updated_at"].as_str(),"last_exit_code":data["last_exit_code"].as_i64(),
         "control_version":data["control_version"],"control_available":alive&&data["control_version"]==1,
@@ -160,6 +199,29 @@ pub fn request(dir: Option<&Path>, req: ControlRequest) -> Result<Value, Control
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codec_status_reads_only_valid_capture_headers() {
+        let root = tempfile::tempdir().unwrap();
+        let name = "realtime-20261222-090021-4e743156";
+        let capture = root.path().join(name);
+        std::fs::create_dir(&capture).unwrap();
+        std::fs::write(
+            capture.join("capture.jsonl"),
+            r#"{"event":"source_config","data":{"body_codec_status":"unavailable"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            codec_status(root.path(), name).as_deref(),
+            Some("unavailable")
+        );
+        assert!(codec_status(root.path(), "../realtime-20261222-090021-4e743156").is_none());
+        std::fs::write(
+            capture.join("capture.jsonl"),
+            r#"{"event":"status","data":{}}"#,
+        )
+        .unwrap();
+        assert!(codec_status(root.path(), name).is_none());
+    }
     fn helper(path: &Path, run: Option<uuid::Uuid>) {
         std::fs::write(path.join("configured.json"), "{}").unwrap();
         std::fs::write(path.join("status.json"),json!({"schema_version":1,"control_version":1,"watcher_instance":uuid::Uuid::new_v4(),"state":"waiting","capture_run_id":run,"external_capture":false}).to_string()).unwrap();

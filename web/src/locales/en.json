@@ -1,4 +1,6 @@
 {
+  "Декодер сжатых сообщений готов.": "Compressed message decoder is ready.",
+  "Декодер сжатых сообщений недоступен. Захват продолжится, пока сообщения можно обработать. Для полной совместимости может потребоваться обновление Vision Overlay.": "The compressed message decoder is unavailable. Capture will continue while messages can be processed. Full compatibility may require a Vision Overlay update.",
   ", зал": ", Chamber",
   ", опыт {0}": ", EXP {0}",
   ", ранг приключений от": ", Adventure Rank",

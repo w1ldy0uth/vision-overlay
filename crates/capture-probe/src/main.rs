@@ -413,21 +413,29 @@ async fn capture(
         bail!("--record-segment-mib must not exceed --record-max-mib");
     }
     let mut sniffer = GameSniffer::new().set_initial_keys(keys.clone());
+    #[allow(unused_mut)]
+    let mut body_codec_status = "not_configured";
+    #[cfg(windows)]
     let codec_config = args
         .keys
         .as_deref()
         .and_then(std::path::Path::parent)
         .unwrap_or(std::path::Path::new("."))
         .join("body-codec.json");
+    #[cfg(windows)]
     if codec_config.is_file() {
         match body_codec::Worker::start(&codec_config) {
             Ok(mut worker) => {
                 sniffer = sniffer.set_body_decoder(move |body, size| worker.decode(body, size));
+                body_codec_status = "ready";
                 eprintln!("Version-verified isolated network body decoder ready.");
             }
-            Err(_) => eprintln!(
-                "Network body decoder unavailable for this client; unsupported envelopes remain explicit errors."
-            ),
+            Err(error) => {
+                body_codec_status = "unavailable";
+                eprintln!(
+                    "Network body decoder unavailable ({error}). Capture will continue where possible; compressed messages may require a compatible Vision Overlay update."
+                );
+            }
         }
     }
     let mut source = if let Some(path) = &args.pcapng {
@@ -459,7 +467,7 @@ async fn capture(
     output.emit(
         "source_config",
         json!({"mode": if args.pcapng.is_some() {"pcapng"} else if replay {"replay"} else {"live"},
-        "decoder_revision": "7dafbf0af0bfece23e46382dd3f991d39a5436ac", "decoder_protocol": "auto", "supported_protocols": ["7.2","7.3"],
+        "decoder_revision": "7dafbf0af0bfece23e46382dd3f991d39a5436ac", "decoder_protocol": "auto", "supported_protocols": ["7.2","7.3"], "body_codec_status":body_codec_status,
         "raw_payloads_saved": args.raw_requested(), "queue_capacity": args.queue_capacity,
         "recording_limit_bytes": args.record_max_mib * 1024 * 1024,
         "recording_mode":if args.record_ring.is_some(){"ring"}else if args.record.is_some(){"single"}else{"none"},

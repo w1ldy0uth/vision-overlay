@@ -1956,6 +1956,14 @@ function CaptureAutomation() {
         </div>
       </div>
       <p>{tr("Запускайте захват до входа в игру и дождитесь готовности источника. При запуске посреди игры для получения снимка потребуется повторный вход в игровую сессию. Ручная остановка сохраняет запись и не запускает захват заново автоматически в том же процессе игры.")}</p>
+      {status?.body_codec_status === "ready" && (
+        <p role="status">{tr("Декодер сжатых сообщений готов.")}</p>
+      )}
+      {(status?.body_codec_status === "unavailable" || status?.body_codec_status === "not_configured") && (
+        <p className="control-message" role="status">
+          {tr("Декодер сжатых сообщений недоступен. Захват продолжится, пока сообщения можно обработать. Для полной совместимости может потребоваться обновление Vision Overlay.")}
+        </p>
+      )}
       {status?.watcher_alive && !status?.control_available && (
         <p className="control-message">{tr("Для кнопок управления нужно обновить работающий наблюдатель.")}</p>
       )}

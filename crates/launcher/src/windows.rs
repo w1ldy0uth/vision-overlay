@@ -205,23 +205,6 @@ fn launch_borderless(layout: &Layout) -> Result<()> {
     );
     Ok(())
 }
-fn fingerprint(path: &Path, expected: &str) -> Result<()> {
-    let mut file = fs::File::open(path).context("Game client file missing")?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 1024 * 1024];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    ensure!(
-        format!("{:x}", hash.finalize()) == expected,
-        "This game build is not supported by the startup packet decoder. A compatible Vision Overlay build is required."
-    );
-    Ok(())
-}
 fn configure(layout: &Layout, disable: bool) -> Result<()> {
     let script = layout.components.join("scripts/Configure-AutoCapture.ps1");
     let pending = layout.data.join("portable-migration.json");
@@ -425,18 +408,13 @@ fn setup(layout: &Layout) -> Result<()> {
         return Ok(());
     };
     ensure!(
-        game.file_name().is_some_and(|n| n == "GenshinImpact.exe"),
+        game.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("GenshinImpact.exe"))
+            && game.is_file(),
         "Select GenshinImpact.exe"
     );
     let client = game.parent().context("Game directory missing")?;
-    fingerprint(
-        &game,
-        "b3001fc110b63e0e0ce24a77386e71d0eefaffaae244ea0c72645a659cb5ea6e",
-    )?;
-    fingerprint(
-        &client.join("GenshinImpact_Data/Managed/Metadata/global-metadata.dat"),
-        "4ed10538735861ad87b027d30039e2afb92e334f1b4de4f643e17c9c79d19fd7",
-    )?;
     if layout.data.join("body-codec.json").exists()
         && !ask("Заменить ранее настроенный путь к игре?")
     {
@@ -449,7 +427,7 @@ fn setup(layout: &Layout) -> Result<()> {
     )?;
     configure(layout, false)?;
     info(
-        "Автозахват настроен. Если игра уже запущена, полностью закройте и запустите её снова. После перемещения папки приложения повторите настройку.",
+        "Автозахват настроен. Если игра уже запущена, полностью закройте и запустите её снова. Совместимость декодирования сжатых сообщений проверяется при захвате. При неподдерживаемой сборке захват может остановиться с диагностикой.",
     );
     Ok(())
 }
